@@ -6,7 +6,7 @@ in-game `Shapez2AIBridge` mod via its loopback HTTP RPC endpoint.
 
 Environment variables:
   SHAPEZ2_BRIDGE_URL   default http://127.0.0.1:8765
-  SHAPEZ2_AI_TIMEOUT   seconds per HTTP call, default 15
+  SHAPEZ2_AI_TIMEOUT   seconds per HTTP call, default 30
 
 The server is a single file with zero third-party dependencies so it can be
 launched with any Python >= 3.8.
@@ -25,10 +25,10 @@ import urllib.request
 from typing import Any, Dict, List, Optional
 
 SERVER_NAME = "shapez2-ai"
-SERVER_VERSION = "0.0.1"
+SERVER_VERSION = "0.0.2"
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 BRIDGE_URL = os.environ.get("SHAPEZ2_BRIDGE_URL", "http://127.0.0.1:8765").rstrip("/")
-HTTP_TIMEOUT = float(os.environ.get("SHAPEZ2_AI_TIMEOUT", "15"))
+HTTP_TIMEOUT = float(os.environ.get("SHAPEZ2_AI_TIMEOUT", "30"))
 CLIENT_LABEL = os.environ.get("SHAPEZ2_AI_CLIENT", "MCP Client")
 HEARTBEAT_INTERVAL = 4.0  # seconds; bridge counts a client as connected for 12s after a heartbeat
 
@@ -179,9 +179,51 @@ TOOLS: List[Dict[str, Any]] = [
         {},
     ),
     _tool(
+        "get_building_info",
+        "Describe one building definition: its group, player_buildable flag, the relative tiles it occupies (footprint), "
+        "size (width/height/layers) and every connector (x, y, z relative to the building origin, direction E/S/W/N, and "
+        "kind item_in / item_out / fluid_in / fluid_out / signal_in / signal_out / *_junction). Use this to work out how a "
+        "machine must be rotated and where belts/pipes must attach. `definition` accepts a definition id or a group id.",
+        {
+            "definition": {"type": "string", "description": "Building definition id or group id."},
+        },
+        ["definition"],
+    ),
+    _tool(
+        "get_shape_legend",
+        "Return the live shape-code legend of the running session: available shape part codes (with names and whether they "
+        "accept a color) and color codes (with names), plus the player-obtainable color codes. Shape hashes such as "
+        "'CrCr----' or 'RbRbRbRb:CrCrCrCr' use these codes: layers separated by ':', each layer is N pairs of "
+        "shape-part + color ('--' = empty quadrant), quadrants ordered TR, BR, BL, TL.",
+        {},
+    ),
+    _tool(
+        "get_resources",
+        "List shape-resource and fluid-resource patches on the map (deterministic map generation; missing superchunks are "
+        "generated on demand around the scan center). Each patch returns kind, shape code or fluid name, size (chunk count), "
+        "center chunk + center tile coordinates, tile/chunk bounds and the list of patch chunks (1 chunk = 20x20 tiles). "
+        "Scan center defaults to the first island (the Hub) unless x/y (global CHUNK coordinates) are given; "
+        "radius_superchunks 0..3 (default 1; one superchunk = 64x64 chunks) controls the scanned area. Results are sorted "
+        "by distance from the center. Use it to find where to place extractors on resource patches.",
+        {
+            "x": {"type": "integer", "description": "Center global chunk x (with y). Defaults to the Hub chunk."},
+            "y": {"type": "integer", "description": "Center global chunk y (with x)."},
+            "radius_superchunks": {"type": "integer", "description": "Scan radius in superchunks, 0..3 (default 1)."},
+            "limit": {"type": "integer", "description": "Max patches returned per kind (default 200)."},
+        },
+    ),
+    _tool(
+        "get_island_catalog",
+        "List every island (platform) definition available in this game mode, grouped by island group: definition id, "
+        "relative chunk cells the island occupies (footprint), footprint size 'WxH' in chunks, chunk count and chunk cost. "
+        "Use the definition id with `place_islands` to place new platforms on free chunks.",
+        {},
+    ),
+    _tool(
         "get_island_tiles",
         "Return the buildable-tile map of one island as ASCII rows per building layer. Legend: '#' buildable and empty, "
-        "'B' occupied by a building, '.' valid island tile but not buildable, space = not part of the island. "
+        "'n' buildable tile flagged as notch (most buildings cannot be placed there), 'B' occupied by a building, "
+        "'.' valid island tile but not buildable, space = not part of the island. "
         "Each layer gives x0/y0 (global tile coordinate of the first column/row); rows[i] corresponds to y = y0 + i and "
         "columns to x = x0 + column index. Use this to find free tiles before placing belts/machines.",
         {
@@ -189,6 +231,56 @@ TOOLS: List[Dict[str, Any]] = [
             "layers": {"type": "array", "items": {"type": "integer"}, "description": "Optional subset of building layers to return."},
         },
         ["island_id"],
+    ),
+    _tool(
+        "place_islands",
+        "Place one or more islands (platforms) on the map through the game's own island placement action. Positions are "
+        "global CHUNK coordinates (chunk_x, chunk_y, z = island layer, default 0) and must not overlap any existing island "
+        "chunk. `definition` is an island definition id from get_island_catalog. rotation: 0..3 (0 = no rotation). "
+        "force=true (default) bypasses unlock/cost checks and retries directly if the normal placement is rejected. "
+        "Returns per-item ok/error and the created island (id, bounds, definition).",
+        {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "chunk_x": {"type": "integer"},
+                        "chunk_y": {"type": "integer"},
+                        "z": {"type": "integer", "description": "Island layer, default 0."},
+                        "rotation": {"type": "integer", "description": "0..3, default 0."},
+                        "definition": {"type": "string", "description": "Island definition id from get_island_catalog."},
+                        "force": {"type": "boolean", "description": "Override the batch force flag for this item."},
+                    },
+                    "required": ["chunk_x", "chunk_y", "definition"],
+                },
+            },
+            "force": {"type": "boolean", "description": "Bypass unlock/cost checks (default true)."},
+        },
+        ["items"],
+    ),
+    _tool(
+        "delete_islands",
+        "Delete islands (platforms) by island id in one game action. All buildings on those islands are removed with them. "
+        "Returns deleted/requested counts and per-target results. Use get_game_state.islands[].id for ids.",
+        {
+            "ids": {"type": "array", "items": {"type": "string"}, "description": "Island ids to delete."},
+            "force": {"type": "boolean", "description": "Bypass delete restrictions if the normal action is rejected (default true)."},
+        },
+        ["ids"],
+    ),
+    _tool(
+        "analyze_shape",
+        "Decode a Shapez 2 shape hash (e.g. 'CrCr----', 'RbRbRbRb:CrCrCrCr') locally without calling the game: returns each "
+        "layer and quadrant (TR, BR, BL, TL) with shape-part code/name and color code/name, plus empty-quadrant and layer "
+        "counts. Optional rotate applies (cw|ccw|180) to every layer and returns the transformed shape code. Part/color "
+        "names are built in (C=Circle, R=Rectangle, S=Star, W=Diamond, P=Pin, c=Crystal; r/g/b/c/m/y/w/k/u colors); call "
+        "get_shape_legend for the authoritative live names.",
+        {
+            "shape": {"type": "string", "description": "Shape hash, layers separated by ':'."},
+            "rotate": {"type": "string", "enum": ["none", "cw", "ccw", "180"], "description": "Optional rotation applied to every layer."},
+        },
+        ["shape"],
     ),
     _tool(
         "place_buildings",
@@ -289,7 +381,13 @@ TOOL_ACTIONS = {
     "list_buildings": "list_buildings",
     "inspect_tile": "inspect_tile",
     "get_building_catalog": "catalog",
+    "get_building_info": "building_info",
+    "get_shape_legend": "shape_legend",
+    "get_resources": "resources",
+    "get_island_catalog": "island_catalog",
     "get_island_tiles": "island_tiles",
+    "place_islands": "place_islands",
+    "delete_islands": "delete_islands",
     "place_buildings": "place_buildings",
     "delete_buildings": "delete_buildings",
     "set_simulation_speed": "set_speed",
@@ -304,13 +402,152 @@ TOOL_ARG_KEYS = {
     "get_game_state": ["include_buildings", "include_islands", "max_buildings"],
     "list_buildings": ["x", "y", "z", "radius", "definition", "island", "limit"],
     "inspect_tile": ["x", "y", "z"],
+    "get_building_info": ["definition"],
+    "get_resources": ["x", "y", "radius_superchunks", "limit"],
     "get_island_tiles": ["island_id", "layers"],
+    "place_islands": ["items", "force"],
+    "delete_islands": ["ids", "force"],
     "place_buildings": ["items", "force"],
     "delete_buildings": ["items", "ids", "force"],
     "set_simulation_speed": ["paused", "speed"],
     "set_camera": ["x", "y", "zoom", "rotation", "building_layer", "island_layer"],
     "capture_screenshot": ["path"],
+    "analyze_shape": ["shape", "rotate"],
 }
+
+# --------------------------------------------------------------------------- #
+# Local shape-code analysis (no game round-trip needed)
+# --------------------------------------------------------------------------- #
+
+QUADRANT_LABELS = ["TR", "BR", "BL", "TL"]
+SHAPE_PART_NAMES = {
+    "C": "Circle",
+    "R": "Rectangle",
+    "S": "Star",
+    "W": "Diamond",
+    "P": "Pin",
+    "c": "Crystal",
+    "X": "ConverterX",
+    "Y": "ConverterY",
+}
+COLOR_NAMES = {
+    "u": "Uncolored",
+    "r": "Red",
+    "g": "Green",
+    "b": "Blue",
+    "c": "Cyan",
+    "m": "Magenta",
+    "y": "Yellow",
+    "w": "White",
+    "k": "Black",
+}
+_ROTATIONS = {
+    "cw": [3, 0, 1, 2],
+    "ccw": [1, 2, 3, 0],
+    "180": [2, 3, 0, 1],
+}
+
+
+def _parse_shape(shape: str) -> List[List[List[str]]]:
+    """Parse a shape hash into layers -> parts -> [shape_code, color_code]; raises ValueError."""
+    if not isinstance(shape, str) or not shape:
+        raise ValueError("shape must be a non-empty string")
+    layers: List[List[List[str]]] = []
+    expected_parts: Optional[int] = None
+    for layer_index, layer in enumerate(shape.split(":")):
+        if len(layer) < 2 or len(layer) % 2 != 0:
+            raise ValueError(f"invalid layer {layer_index + 1}: '{layer}' (must be pairs of shape+color characters)")
+        part_count = len(layer) // 2
+        if expected_parts is None:
+            expected_parts = part_count
+        elif part_count != expected_parts:
+            raise ValueError(f"layer {layer_index + 1} has {part_count} parts, expected {expected_parts}")
+        parts: List[List[str]] = []
+        for i in range(part_count):
+            shape_code = layer[i * 2]
+            color_code = layer[i * 2 + 1]
+            if shape_code == "-" and color_code != "-":
+                raise ValueError(f"invalid part '{shape_code}{color_code}' in layer {layer_index + 1}: '-' must pair with '-'")
+            parts.append([shape_code, color_code])
+        layers.append(parts)
+    if not any(p[0] != "-" for layer in layers for p in layer):
+        raise ValueError("shape is entirely empty")
+    return layers
+
+
+def analyze_shape(shape: str, rotate: str = "none") -> Dict[str, Any]:
+    """Decode a shape hash; optionally rotate every layer (cw|ccw|180) and return the new hash."""
+    layers = _parse_shape(shape)
+    parts_per_layer = len(layers[0])
+    if rotate not in _ROTATIONS and rotate != "none":
+        raise ValueError(f"rotate must be one of none, cw, ccw, 180 (got '{rotate}')")
+
+    def label_for(index: int) -> str:
+        if parts_per_layer == 4:
+            return QUADRANT_LABELS[index]
+        if parts_per_layer == 1:
+            return "WHOLE"
+        return f"P{index}"
+
+    def rotated(parts: List[List[str]]) -> List[List[str]]:
+        if rotate == "none" or parts_per_layer != 4:
+            return [list(p) for p in parts]
+        order = _ROTATIONS[rotate]
+        return [list(parts[i]) for i in order]
+
+    out_layers = []
+    for layer_index, parts in enumerate(layers):
+        rotated_parts = rotated(parts)
+        out_parts = []
+        for i, (shape_code, color_code) in enumerate(rotated_parts):
+            empty = shape_code == "-"
+            out_parts.append(
+                {
+                    "quadrant": label_for(i),
+                    "code": shape_code + color_code,
+                    "empty": empty,
+                    "shape_code": None if empty else shape_code,
+                    "shape_name": None if empty else SHAPE_PART_NAMES.get(shape_code, f"Unknown({shape_code})"),
+                    "color_code": None if empty or color_code == "-" else color_code,
+                    "color_name": None if empty or color_code == "-" else COLOR_NAMES.get(color_code, f"Unknown({color_code})"),
+                }
+            )
+        out_layers.append(
+            {
+                "layer": layer_index + 1,
+                "code": "".join(p["code"] for p in out_parts),
+                "parts": out_parts,
+                "filled_quadrants": sum(0 if p["empty"] else 1 for p in out_parts),
+            }
+        )
+
+    result_code = ":".join(layer["code"] for layer in out_layers)
+    return {
+        "ok": True,
+        "input": shape,
+        "rotate": rotate,
+        "shape": result_code,
+        "part_count": parts_per_layer,
+        "layer_count": len(out_layers),
+        "quadrant_order": QUADRANT_LABELS if parts_per_layer == 4 else [label_for(i) for i in range(parts_per_layer)],
+        "layers": out_layers,
+    }
+
+
+def _call_analyze_shape(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("analyze_shape", arguments)
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    shape = args.get("shape")
+    if not isinstance(shape, str) or not shape.strip():
+        return _tool_error("INVALID_ARGS", "shape (non-empty string) is required")
+    rotate = args.get("rotate") or "none"
+    try:
+        payload = analyze_shape(shape.strip(), rotate)
+    except ValueError as exc:
+        return _tool_error("INVALID_SHAPE", str(exc))
+    return _tool_text(payload, is_error=False)
 
 
 def _clean_args(tool_name: str, arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -328,6 +565,13 @@ def _clean_args(tool_name: str, arguments: Optional[Dict[str, Any]]) -> Dict[str
 
 def call_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Execute a tool call and return an MCP CallToolResult dict."""
+    try:
+        return _call_tool(name, arguments)
+    except Exception as exc:  # noqa: BLE001 - a tool bug must never kill the stdio server
+        return _tool_error("INTERNAL", f"{type(exc).__name__}: {exc}")
+
+
+def _call_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     if name == "shapez2_status":
         health = _health()
         if health.get("ok"):
@@ -343,6 +587,9 @@ def call_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str
         else:
             result = {"bridge": health, "game": None, "hud": None, "game_error": None, "hud_error": None}
         return _tool_text(result, is_error=not bool(health.get("ok")))
+
+    if name == "analyze_shape":
+        return _call_analyze_shape(arguments)
 
     action = TOOL_ACTIONS.get(name)
     if action is None:
@@ -427,11 +674,16 @@ def handle_message(message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
                     "Tools drive a running Shapez 2 game session through the local Shapez2AIBridge mod. "
-                    "Recommended flow: shapez2_status -> get_game_state -> get_building_catalog -> get_island_tiles -> "
-                    "place_buildings / delete_buildings -> set_simulation_speed. Use set_camera to look at a tile region, undo/redo "
-                    "to step the game's own action history, and capture_screenshot to see the screen. Coordinates are global tile coordinates "
-                    "(x, y, z layer); rotation 0=East, 1=South, 2=West, 3=North. Shape codes look like 'CuCuCuCu' "
-                    "(C=circle, S=square, W=windmill/star, R=rectangle... with color letters). All tools return JSON text. "
+                    "Recommended flow: shapez2_status -> get_game_state -> get_goals (target shapes) -> get_resources (shape/fluid "
+                    "patches on the map) -> get_island_catalog + place_islands (platforms on free chunks) -> get_island_tiles -> "
+                    "get_building_catalog + get_building_info (footprint/connectors/rotation) -> place_buildings / delete_buildings "
+                    "-> set_simulation_speed -> poll get_goals (hub stored shapes) . Use analyze_shape to decode target shape codes "
+                    "and get_shape_legend for live part/color codes, set_camera to look at a tile region, undo/redo to step the "
+                    "game's own action history, and capture_screenshot to see the screen. Coordinates are global tile coordinates "
+                    "(x, y, z layer), chunks are 20x20 tiles (chunk = floor(tile / 20)); rotation 0=East, 1=South, 2=West, "
+                    "3=North. Shape codes look like 'CuCuCuCu' or 'RbRbRbRb:CrCrCrCr' (layers split by ':', each layer = pairs of "
+                    "shape+color quadrants TR,BR,BL,TL; '--' = empty; C=Circle, R=Rectangle, S=Star, W=Diamond, P=Pin, c=Crystal; "
+                    "u=uncolored, r=red, g=green, b=blue, y=yellow, c=cyan, m=magenta, w=white, k=black). All tools return JSON text. "
                     "An in-game HUD (draggable, collapsible, top-center by default) shows the AI connection state: green dot = "
                     "this server is sending heartbeats, red = not connected, amber = paused. The player can press [暂停 AI]/[恢复 AI] "
                     "in the HUD; while paused every write tool fails with error code AI_PAUSED until set_ai_paused(false) or the player resumes."
@@ -489,12 +741,19 @@ def _serve_loop(stdin, stdout) -> None:
         except ValueError as exc:
             response = _error(None, -32700, f"Parse error: {exc}")
         else:
-            if isinstance(message, list):
-                # JSON-RPC batch (MCP 2025-03-26 and earlier)
-                responses = [r for r in (handle_message(m) for m in message) if r is not None]
-                response = responses or None
-            else:
-                response = handle_message(message)
+            try:
+                if isinstance(message, list):
+                    # JSON-RPC batch (MCP 2025-03-26 and earlier)
+                    if not message:
+                        response = _error(None, -32600, "Invalid Request: empty batch")
+                    else:
+                        responses = [r for r in (handle_message(m) for m in message) if r is not None]
+                        response = responses or None
+                else:
+                    response = handle_message(message)
+            except Exception as exc:  # noqa: BLE001 - never let one bad message kill the stdio loop
+                msg_id = message.get("id") if isinstance(message, dict) else None
+                response = _error(msg_id, -32603, f"Internal error: {type(exc).__name__}: {exc}")
         if response is not None:
             stdout.write(json.dumps(response, ensure_ascii=False, separators=(",", ":")) + "\n")
             stdout.flush()

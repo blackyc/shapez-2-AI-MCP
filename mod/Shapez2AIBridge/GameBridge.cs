@@ -24,22 +24,106 @@ public static class GameBridge
         public RpcException(string code, string message) : base(message) { Code = code; }
     }
 
+    // ------------------------------------------------------------------ scheduled execution (safe window)
+
+    /// <summary>
+    /// Wraps an RPC body into a game PlayerAction. The game executes scheduled actions in
+    /// <c>GameSessionOrchestrator.Tick</c> right after the background simulation update has been
+    /// finalized, which is the only window where the map / simulation graph may be mutated
+    /// without hitting "SimulationGraph is currently updating".
+    /// </summary>
+    private sealed class BridgeAction : PlayerAction
+    {
+        private readonly Action _run;
+
+        public BridgeAction(IMapModel map, Player executor, Action run) : base(map, executor)
+        {
+            _run = run;
+        }
+
+        public override PlayerActionMode Mode => PlayerActionMode.Ignored;
+
+        public override bool IsPossible(IInteractionMode interactionMode) => true;
+
+        protected override void ExecuteInternal(IInteractionMode interactionMode, out IPlayerAction reverseAction)
+        {
+            reverseAction = null;
+            _run();
+        }
+    }
+
+    private sealed class RpcJob
+    {
+        public string Id;
+        public string Action;
+        public volatile string Response;
+        public volatile bool Finished;
+        public readonly System.Threading.ManualResetEventSlim Done = new System.Threading.ManualResetEventSlim(false);
+    }
+
+    private static readonly object JobsLock = new object();
+    private static readonly Dictionary<string, RpcJob> Jobs = new Dictionary<string, RpcJob>();
+    private static long _jobCounter;
+
+    /// <summary>Actions that never touch the map or simulation graph and can run directly on the pump.</summary>
+    private static bool IsImmediateAction(string key)
+    {
+        switch (key)
+        {
+            case "ping":
+            case "hud_status":
+            case "client_heartbeat":
+            case "set_ai_paused":
+            case "screenshot":
+            case "set_camera":
+            case "job_poll":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static bool IsWriteAction(string key)
+    {
+        switch (key)
+        {
+            case "place_buildings":
+            case "delete_buildings":
+            case "set_speed":
+            case "undo":
+            case "redo":
+            case "place_islands":
+            case "delete_islands":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static string Ok(object result)
+    {
+        return JsonConvert.SerializeObject(new Dictionary<string, object> { ["ok"] = true, ["result"] = result });
+    }
+
     public static string HandleRpc(string action, JObject p)
     {
         string key = (action ?? "").ToLowerInvariant();
         try
         {
-            object result;
             if (key == "client_heartbeat")
             {
-                result = Heartbeat(p);
+                return Ok(Heartbeat(p));
             }
-            else
+            if (key == "job_poll")
+            {
+                return PollJob(p);
+            }
+            if (IsImmediateAction(key))
             {
                 BridgeState.RecordRpc(key);
-                result = Dispatch(key, p);
+                return Ok(Dispatch(key, p));
             }
-            return JsonConvert.SerializeObject(new Dictionary<string, object> { ["ok"] = true, ["result"] = result });
+            return BeginScheduledRpc(key, p);
         }
         catch (RpcException rex)
         {
@@ -49,6 +133,137 @@ public static class GameBridge
         {
             return Error("INTERNAL", ex.GetType().Name + ": " + ex.Message);
         }
+    }
+
+    private static string BeginScheduledRpc(string key, JObject p)
+    {
+        GameSessionOrchestrator session = RequireSession();
+        if (IsWriteAction(key)) EnsureNotPaused();
+        IMapModel map = Field<IMapModel>(session, "MapModel");
+        Player player = session.LocalPlayer;
+        PlayerActionManager actions = Field<PlayerActionManager>(session, "PlayerActions");
+
+        RpcJob job = new RpcJob { Id = System.Threading.Interlocked.Increment(ref _jobCounter).ToString(), Action = key };
+        lock (JobsLock)
+        {
+            if (Jobs.Count > 64)
+            {
+                var stale = new List<string>();
+                foreach (KeyValuePair<string, RpcJob> kv in Jobs)
+                {
+                    if (kv.Value.Finished) stale.Add(kv.Key);
+                }
+                foreach (string id in stale) Jobs.Remove(id);
+            }
+            Jobs[job.Id] = job;
+        }
+
+        BridgeState.RecordRpc(key);
+        var bridgeAction = new BridgeAction(map, player, () =>
+        {
+            string response;
+            try
+            {
+                response = Ok(Dispatch(key, p));
+            }
+            catch (RpcException rex)
+            {
+                response = Error(rex.Code, rex.Message);
+            }
+            catch (Exception ex)
+            {
+                response = Error("INTERNAL", ex.GetType().Name + ": " + ex.Message);
+            }
+            job.Response = response;
+            job.Finished = true;
+            try { job.Done.Set(); } catch { }
+        });
+
+        bool scheduled;
+        try
+        {
+            scheduled = actions.TryScheduleAction(bridgeAction);
+        }
+        catch (Exception ex)
+        {
+            RemoveJob(job.Id);
+            throw new RpcException("INTERNAL", "failed to schedule '" + key + "': " + ex.Message);
+        }
+        if (!scheduled)
+        {
+            RemoveJob(job.Id);
+            throw new RpcException("ACTION_REJECTED", "the game's action manager rejected scheduling '" + key + "'");
+        }
+        return Ok(new Dictionary<string, object> { ["pending"] = true, ["job_id"] = job.Id });
+    }
+
+    private static void RemoveJob(string jobId)
+    {
+        lock (JobsLock)
+        {
+            RpcJob old;
+            if (Jobs.TryGetValue(jobId, out old))
+            {
+                Jobs.Remove(jobId);
+                try { old.Done.Dispose(); } catch { }
+            }
+        }
+    }
+
+    /// <summary>Returns the job id when <paramref name="response"/> is a pending-job envelope, else null.</summary>
+    public static string TryGetPendingJobId(string response)
+    {
+        if (string.IsNullOrEmpty(response) || response.IndexOf("\"pending\":true", StringComparison.Ordinal) < 0) return null;
+        try
+        {
+            JObject jo = JObject.Parse(response);
+            return jo["result"]?["job_id"]?.Value<string>();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Blocks the HTTP worker thread until the scheduled game action produced its response.</summary>
+    public static string WaitForJob(string jobId, int timeoutMs)
+    {
+        RpcJob job;
+        lock (JobsLock)
+        {
+            Jobs.TryGetValue(jobId, out job);
+        }
+        if (job == null) return Error("NOT_FOUND", "unknown or expired job '" + jobId + "'");
+        bool done;
+        try
+        {
+            done = job.Done.Wait(timeoutMs);
+        }
+        catch (ObjectDisposedException)
+        {
+            return Error("INTERNAL", "job '" + jobId + "' was disposed before completion");
+        }
+        if (!done)
+        {
+            return Error("TIMEOUT", "the game did not run scheduled action '" + job.Action + "' within " + timeoutMs + "ms (is the game window frozen or minimizing?)");
+        }
+        RemoveJob(jobId);
+        return job.Response ?? Error("INTERNAL", "scheduled action '" + job.Action + "' finished without a response");
+    }
+
+    private static string PollJob(JObject p)
+    {
+        string jobId = p["job_id"]?.Value<string>();
+        if (string.IsNullOrEmpty(jobId)) return Error("MISSING_PARAM", "job_id is required");
+        RpcJob job;
+        lock (JobsLock)
+        {
+            Jobs.TryGetValue(jobId, out job);
+        }
+        if (job == null) return Error("NOT_FOUND", "unknown or expired job '" + jobId + "'");
+        if (!job.Finished) return Ok(new Dictionary<string, object> { ["pending"] = true, ["job_id"] = jobId });
+        RemoveJob(jobId);
+        return job.Response ?? Error("INTERNAL", "job finished without a response");
     }
 
     private static string Error(string code, string message)
@@ -92,6 +307,26 @@ public static class GameBridge
 
             case "catalog":
                 return Catalog();
+
+            case "building_info":
+                return BuildingInfo(p);
+
+            case "shape_legend":
+                return ShapeLegend();
+
+            case "resources":
+                return Resources(p);
+
+            case "island_catalog":
+                return IslandCatalog();
+
+            case "place_islands":
+                EnsureNotPaused();
+                return PlaceIslands(p);
+
+            case "delete_islands":
+                EnsureNotPaused();
+                return DeleteIslands(p);
 
             case "place_buildings":
                 EnsureNotPaused();
@@ -298,7 +533,7 @@ public static class GameBridge
     private static Dictionary<string, object> IslandToObj(IslandModel island)
     {
         GlobalChunkTransform t = island.Transform;
-        return new Dictionary<string, object>
+        var obj = new Dictionary<string, object>
         {
             ["id"] = island.Id.ToString(),
             ["definition"] = island.Definition.Id.ToString(),
@@ -308,6 +543,28 @@ public static class GameBridge
             ["rotation"] = (int)t.Rotation.Value,
             ["buildings"] = island.BuildingsCount
         };
+        try
+        {
+            GlobalChunkBounds b = island.Bounds;
+            obj["bounds"] = new Dictionary<string, object>
+            {
+                ["min_chunk_x"] = b.Min.x,
+                ["min_chunk_y"] = b.Min.y,
+                ["max_chunk_x"] = b.Max.x,
+                ["max_chunk_y"] = b.Max.y,
+                ["min_tile_x"] = b.Min.x * 20,
+                ["min_tile_y"] = b.Min.y * 20,
+                ["max_tile_x"] = (b.Max.x + 1) * 20 - 1,
+                ["max_tile_y"] = (b.Max.y + 1) * 20 - 1,
+                ["width_tiles"] = (b.Max.x - b.Min.x + 1) * 20,
+                ["height_tiles"] = (b.Max.y - b.Min.y + 1) * 20
+            };
+        }
+        catch
+        {
+            // bounds are informational; never fail an island listing because of them
+        }
+        return obj;
     }
 
     private static Dictionary<string, object> BuildingToObj(BuildingModel b)
@@ -548,8 +805,11 @@ public static class GameBridge
             var lq = new IslandLayoutQuery(island.Definition, island.Transform, map.MaxBuildingLayer);
             bool valid = lq.IsValidTile_I(local);
             bool buildable = valid && lq.IsValidAndBuildableTile_I(local);
+            bool notch = false;
+            try { notch = buildable && lq.GetNotchFlag_I(local).HasValue; } catch { }
             result["valid_tile"] = valid;
             result["buildable"] = buildable;
+            result["notch"] = notch;
             result["occupied"] = result.ContainsKey("building");
         }
         else
@@ -557,6 +817,40 @@ public static class GameBridge
             result["island"] = null;
             result["valid_tile"] = false;
             result["buildable"] = false;
+        }
+
+        try
+        {
+            GlobalChunkCoordinate chunkPos = pos.ToChunkCoordinate();
+            var chunk = new GlobalChunkCoordinate(chunkPos.x, chunkPos.y, 0);
+            result["chunk"] = new Dictionary<string, object> { ["x"] = chunk.x, ["y"] = chunk.y };
+            IMapResourceSource resource = map.ResourcesAccessor.GetResourceAt_GC(chunk);
+            if (resource is IShapeMapResourceSource shapeRes && shapeRes.ShapeLookup_G.TryGetValue(chunk, out var shapeDef) && shapeDef != null)
+            {
+                result["resource"] = new Dictionary<string, object>
+                {
+                    ["kind"] = "shape",
+                    ["shape"] = shapeDef.Hash,
+                    ["patch_chunks"] = shapeRes.Chunks_G.Count
+                };
+            }
+            else if (resource is IFluidMapResourceSource fluidRes && fluidRes.Fluid != null)
+            {
+                result["resource"] = new Dictionary<string, object>
+                {
+                    ["kind"] = "fluid",
+                    ["fluid"] = fluidRes.Fluid.ToString(),
+                    ["patch_chunks"] = fluidRes.Chunks_G.Count
+                };
+            }
+            else
+            {
+                result["resource"] = null;
+            }
+        }
+        catch
+        {
+            // resource lookup is additive; keep the core tile answer working even if generation fails
         }
 
         return result;
@@ -656,7 +950,9 @@ public static class GameBridge
                     }
                     else if (lq.IsValidAndBuildableTile_I(local))
                     {
-                        sb.Append('#');
+                        bool notch = false;
+                        try { notch = lq.GetNotchFlag_I(local).HasValue; } catch { }
+                        sb.Append(notch ? 'n' : '#');
                     }
                     else
                     {
@@ -682,6 +978,7 @@ public static class GameBridge
             ["legend"] = new Dictionary<string, string>
             {
                 ["#"] = "buildable, empty",
+                ["n"] = "buildable tile flagged as notch; most buildings (AllowPlaceOnNotch=false) cannot be placed here",
                 ["B"] = "occupied by a building",
                 ["."] = "valid island tile, not buildable",
                 ["space"] = "not part of the island"
@@ -985,6 +1282,687 @@ public static class GameBridge
             ["can_redo"] = actions.CanRedo(),
             ["has_undo"] = actions.HasActionsOnUndoStack,
             ["has_redo"] = actions.HasActionsOnRedoStack
+        };
+    }
+
+    // ------------------------------------------------------------------ building metadata
+
+    private static string DirectionName(object direction)
+    {
+        if (direction == null) return "";
+        Type t = direction.GetType();
+        foreach (string name in new[] { "East", "South", "West", "North", "Up", "Down" })
+        {
+            try
+            {
+                FieldInfo f = t.GetField(name, BindingFlags.Public | BindingFlags.Static);
+                if (f != null)
+                {
+                    object v = f.GetValue(null);
+                    if (v != null && v.Equals(direction)) return name;
+                }
+            }
+            catch { }
+        }
+        return direction.ToString();
+    }
+
+    private static string ConnectorKind(string typeName)
+    {
+        bool output = typeName.IndexOf("Output", StringComparison.OrdinalIgnoreCase) >= 0;
+        bool input = typeName.IndexOf("Input", StringComparison.OrdinalIgnoreCase) >= 0;
+        string medium = typeName.IndexOf("Fluid", StringComparison.OrdinalIgnoreCase) >= 0 ? "fluid"
+            : typeName.IndexOf("Signal", StringComparison.OrdinalIgnoreCase) >= 0 ? "signal"
+            : "item";
+        string dir = output ? "out" : input ? "in" : "junction";
+        return medium + "_" + dir;
+    }
+
+    private static object BuildingInfo(JObject p)
+    {
+        GameSessionOrchestrator session = RequireSession();
+        GameMode mode = Field<GameMode>(session, "Mode");
+        string name = p["definition"]?.Value<string>();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new RpcException("MISSING_PARAM", "definition is required (definition id or group id)");
+        }
+        IBuildingDefinition def = ResolveDefinition(mode, name.Trim());
+        if (def == null) throw new RpcException("NOT_FOUND", "unknown building definition or group '" + name + "'");
+
+        string groupId = "";
+        bool playerBuildable = true;
+        try
+        {
+            if (def.CustomData.TryGet<IBuildingDefinitionGroup>(out IBuildingDefinitionGroup group) && group != null)
+            {
+                groupId = group.Id.ToString();
+                playerBuildable = group.PlayerBuildable;
+            }
+        }
+        catch { }
+
+        var tiles = new List<object>();
+        int minX = int.MaxValue, minY = int.MaxValue, minZ = int.MaxValue, maxX = int.MinValue, maxY = int.MinValue, maxZ = int.MinValue;
+        var connectors = new List<object>();
+        try
+        {
+            IBuildingConnectorData data = def.ConnectorData;
+            if (data != null)
+            {
+                if (data.Tiles != null)
+                {
+                    foreach (TileVector tv in data.Tiles)
+                    {
+                        tiles.Add(new Dictionary<string, object> { ["x"] = tv.x, ["y"] = tv.y, ["z"] = (int)tv.z });
+                        minX = Math.Min(minX, tv.x); maxX = Math.Max(maxX, tv.x);
+                        minY = Math.Min(minY, tv.y); maxY = Math.Max(maxY, tv.y);
+                        minZ = Math.Min(minZ, (int)tv.z); maxZ = Math.Max(maxZ, (int)tv.z);
+                    }
+                }
+                if (data.AllBuildingConnectors != null)
+                {
+                    foreach (IBuildingIO io in data.AllBuildingConnectors)
+                    {
+                        object posX = null, posY = null, posZ = null, direction = null;
+                        string ioType = io.GetType().Name;
+                        try
+                        {
+                            FieldInfo fx = io.GetType().GetField("Position_L", InstanceFlags | BindingFlags.Public);
+                            if (fx != null)
+                            {
+                                object v = fx.GetValue(io);
+                                if (v != null)
+                                {
+                                    Type vt = v.GetType();
+                                    posX = vt.GetField("x")?.GetValue(v);
+                                    posY = vt.GetField("y")?.GetValue(v);
+                                    posZ = vt.GetField("z")?.GetValue(v);
+                                }
+                            }
+                            PropertyInfo dirProp = io.GetType().GetProperty("TileDirection", InstanceFlags | BindingFlags.Public);
+                            if (dirProp != null) direction = dirProp.GetValue(io);
+                        }
+                        catch { }
+                        connectors.Add(new Dictionary<string, object>
+                        {
+                            ["x"] = posX,
+                            ["y"] = posY,
+                            ["z"] = posZ,
+                            ["direction"] = DirectionName(direction),
+                            ["kind"] = ConnectorKind(ioType),
+                            ["io_type"] = ioType
+                        });
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            connectors.Add(new Dictionary<string, object> { ["error"] = ex.Message });
+        }
+
+        var result = new Dictionary<string, object>
+        {
+            ["id"] = def.Id.ToString(),
+            ["group"] = groupId,
+            ["player_buildable"] = playerBuildable,
+            ["tiles"] = tiles,
+            ["connectors"] = connectors
+        };
+        if (tiles.Count > 0)
+        {
+            result["size"] = new Dictionary<string, object>
+            {
+                ["width"] = maxX - minX + 1,
+                ["height"] = maxY - minY + 1,
+                ["layers"] = maxZ - minZ + 1
+            };
+        }
+        return result;
+    }
+
+    private static string CleanName(string raw)
+    {
+        if (string.IsNullOrEmpty(raw)) return raw;
+        int idx = raw.IndexOf(" (", StringComparison.Ordinal);
+        return idx > 0 ? raw.Substring(0, idx) : raw;
+    }
+
+    private static string ReadColorCode(object color)
+    {
+        if (color == null) return null;
+        try
+        {
+            PropertyInfo prop = color.GetType().GetProperty("Code", InstanceFlags | BindingFlags.Public);
+            if (prop != null) return prop.GetValue(color)?.ToString();
+        }
+        catch { }
+        try
+        {
+            foreach (Type it in color.GetType().GetInterfaces())
+            {
+                if (it.Name != "IShapeColor") continue;
+                PropertyInfo prop = it.GetProperty("Code");
+                if (prop != null) return prop.GetValue(color)?.ToString();
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    private static object ShapeLegend()
+    {
+        GameSessionOrchestrator session = RequireSession();
+        GameMode mode = Field<GameMode>(session, "Mode");
+        var parts = new List<object>();
+        try
+        {
+            foreach (var part in mode.ShapesConfiguration.Parts)
+            {
+                parts.Add(new Dictionary<string, object>
+                {
+                    ["code"] = part.Code.ToString(),
+                    ["name"] = CleanName(part.ToString()),
+                    ["allow_color"] = part.AllowColor
+                });
+            }
+        }
+        catch { }
+        var colors = new List<object>();
+        try
+        {
+            foreach (var color in mode.ShapeColorScheme.Colors)
+            {
+                colors.Add(new Dictionary<string, object> { ["code"] = color.Code.ToString(), ["name"] = CleanName(color.ToString()) });
+            }
+        }
+        catch { }
+        var obtainable = new List<string>();
+        try
+        {
+            foreach (var color in mode.ShapeColorScheme.PlayerObtainableColors) obtainable.Add(color.Code.ToString());
+        }
+        catch { }
+        return new Dictionary<string, object>
+        {
+            ["parts"] = parts,
+            ["colors"] = colors,
+            ["player_obtainable_color_codes"] = obtainable,
+            ["part_count"] = mode.ShapesConfiguration.PartCount
+        };
+    }
+
+    // ------------------------------------------------------------------ map resources
+
+    private static int ClampInt(JObject p, string key, int fallback, int min, int max)
+    {
+        int value = p[key]?.Value<int?>() ?? fallback;
+        return Math.Max(min, Math.Min(max, value));
+    }
+
+    private static object Resources(JObject p)
+    {
+        GameSessionOrchestrator session = RequireSession();
+        IMapModel map = Field<IMapModel>(session, "MapModel");
+        IGameResourcesAccessor accessor = map.ResourcesAccessor;
+
+        int radius = ClampInt(p, "radius_superchunks", 1, 0, 3);
+        int limit = ClampInt(p, "limit", 200, 1, 5000);
+
+        int centerX = 0, centerY = 0;
+        if (p["x"] != null && p["y"] != null && p["x"].Type != JTokenType.Null && p["y"].Type != JTokenType.Null)
+        {
+            centerX = p["x"].Value<int>();
+            centerY = p["y"].Value<int>();
+        }
+        else
+        {
+            foreach (IslandModel isl in map.Islands)
+            {
+                centerX = isl.Transform.Position.x;
+                centerY = isl.Transform.Position.y;
+                break;
+            }
+        }
+        var centerChunk = new GlobalChunkCoordinate(centerX, centerY, 0);
+        SuperChunkCoordinate originSC = centerChunk.To_SC();
+
+        var superChunks = new List<MapSuperChunk>();
+        var seenSC = new HashSet<MapSuperChunk>();
+        IGameResourcesMap resourcesMap = accessor as IGameResourcesMap;
+        if (resourcesMap != null)
+        {
+            for (int dx = -radius; dx <= radius; dx++)
+            {
+                for (int dy = -radius; dy <= radius; dy++)
+                {
+                    try
+                    {
+                        MapSuperChunk sc = resourcesMap.GetOrCreateSuperChunkAt_SC(originSC + new SuperChunkVector(dx, dy));
+                        if (sc != null && seenSC.Add(sc)) superChunks.Add(sc);
+                    }
+                    catch { }
+                }
+            }
+        }
+        else if (accessor != null)
+        {
+            foreach (MapSuperChunk sc in accessor.SuperChunks)
+            {
+                if (sc != null && seenSC.Add(sc)) superChunks.Add(sc);
+            }
+        }
+
+        var shapePatches = new List<Dictionary<string, object>>();
+        var fluidPatches = new List<Dictionary<string, object>>();
+
+        foreach (MapSuperChunk sc in superChunks)
+        {
+            try
+            {
+                foreach (IShapeMapResourceSource src in sc.ResourcesOfType<IShapeMapResourceSource>())
+                {
+                    var byShape = new Dictionary<string, List<GlobalChunkCoordinate>>();
+                    foreach (var pair in src.DefinitionAtChunks_G)
+                    {
+                        string hash = pair.Item1 != null ? pair.Item1.Hash : "?";
+                        if (!byShape.TryGetValue(hash, out var list))
+                        {
+                            list = new List<GlobalChunkCoordinate>();
+                            byShape[hash] = list;
+                        }
+                        list.Add(pair.Item2);
+                    }
+                    foreach (KeyValuePair<string, List<GlobalChunkCoordinate>> kv in byShape)
+                    {
+                        shapePatches.Add(PatchToObj("shape", kv.Key, kv.Value));
+                    }
+                }
+                foreach (IFluidMapResourceSource src in sc.ResourcesOfType<IFluidMapResourceSource>())
+                {
+                    var list = new List<GlobalChunkCoordinate>();
+                    foreach (GlobalChunkCoordinate gc in src.Chunks_G) list.Add(gc);
+                    string fluid = "?";
+                    string fluidCode = null;
+                    if (src.Fluid != null)
+                    {
+                        fluid = CleanName(src.Fluid.ToString());
+                        try
+                        {
+                            FieldInfo colorField = src.Fluid.GetType().GetField("Color", InstanceFlags | BindingFlags.Public);
+                            object color = colorField != null ? colorField.GetValue(src.Fluid) : null;
+                            fluidCode = ReadColorCode(color);
+                        }
+                        catch { }
+                    }
+                    var patch = PatchToObj("fluid", fluid, list);
+                    patch["fluid_code"] = fluidCode;
+                    fluidPatches.Add(patch);
+                }
+            }
+            catch { }
+        }
+
+        Comparison<Dictionary<string, object>> byDistance = (a, b) => PatchDistance(a, centerX, centerY).CompareTo(PatchDistance(b, centerX, centerY));
+        shapePatches.Sort(byDistance);
+        fluidPatches.Sort(byDistance);
+
+        bool truncated = false;
+        if (shapePatches.Count > limit)
+        {
+            shapePatches.RemoveRange(limit, shapePatches.Count - limit);
+            truncated = true;
+        }
+        if (fluidPatches.Count > limit)
+        {
+            fluidPatches.RemoveRange(limit, fluidPatches.Count - limit);
+            truncated = true;
+        }
+
+        return new Dictionary<string, object>
+        {
+            ["center_chunk"] = new Dictionary<string, object> { ["x"] = centerX, ["y"] = centerY },
+            ["radius_superchunks"] = radius,
+            ["superchunks_scanned"] = superChunks.Count,
+            ["shape_patches"] = shapePatches,
+            ["fluid_patches"] = fluidPatches,
+            ["truncated"] = truncated
+        };
+    }
+
+    private static int PatchDistance(Dictionary<string, object> patch, int cx, int cy)
+    {
+        var center = patch["center"] as Dictionary<string, object>;
+        if (center == null) return int.MaxValue;
+        int x = center["chunk_x"] is int ix ? ix : 0;
+        int y = center["chunk_y"] is int iy ? iy : 0;
+        return Math.Abs(x - cx) + Math.Abs(y - cy);
+    }
+
+    private static Dictionary<string, object> PatchToObj(string kind, string value, List<GlobalChunkCoordinate> chunks)
+    {
+        int minX = int.MaxValue, minY = int.MaxValue, maxX = int.MinValue, maxY = int.MinValue;
+        long sumX = 0, sumY = 0;
+        var list = new List<object>();
+        foreach (GlobalChunkCoordinate gc in chunks)
+        {
+            minX = Math.Min(minX, gc.x); maxX = Math.Max(maxX, gc.x);
+            minY = Math.Min(minY, gc.y); maxY = Math.Max(maxY, gc.y);
+            sumX += gc.x; sumY += gc.y;
+            list.Add(new Dictionary<string, object> { ["chunk_x"] = gc.x, ["chunk_y"] = gc.y });
+        }
+        int n = Math.Max(1, chunks.Count);
+        var patch = new Dictionary<string, object>
+        {
+            ["kind"] = kind,
+            ["size"] = chunks.Count,
+            ["center"] = new Dictionary<string, object>
+            {
+                ["chunk_x"] = (int)Math.Round((double)sumX / n),
+                ["chunk_y"] = (int)Math.Round((double)sumY / n),
+                ["tile_x"] = (int)Math.Round((double)sumX / n) * 20 + 10,
+                ["tile_y"] = (int)Math.Round((double)sumY / n) * 20 + 10
+            },
+            ["bounds"] = new Dictionary<string, object>
+            {
+                ["min_chunk_x"] = minX,
+                ["min_chunk_y"] = minY,
+                ["max_chunk_x"] = maxX,
+                ["max_chunk_y"] = maxY,
+                ["min_tile_x"] = minX * 20,
+                ["min_tile_y"] = minY * 20,
+                ["max_tile_x"] = (maxX + 1) * 20 - 1,
+                ["max_tile_y"] = (maxY + 1) * 20 - 1
+            },
+            ["chunks"] = list
+        };
+        if (kind == "shape") patch["shape"] = value;
+        else patch["fluid"] = value;
+        return patch;
+    }
+
+    // ------------------------------------------------------------------ island catalog / placement
+
+    private static IIslandDefinition ResolveIslandDefinition(GameMode mode, string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        foreach (IIslandDefinition def in mode.Islands.AllDefinitions)
+        {
+            if (string.Equals(def.Id.ToString(), name, StringComparison.OrdinalIgnoreCase)) return def;
+        }
+        return null;
+    }
+
+    private static IInteractionMode GetInteractionMode(PlayerActionManager actions)
+    {
+        try
+        {
+            if (actions == null) return null;
+            return Field<IInteractionMode>(actions, "InteractionMode");
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static object IslandCatalog()
+    {
+        GameSessionOrchestrator session = RequireSession();
+        GameMode mode = Field<GameMode>(session, "Mode");
+        var byGroup = new Dictionary<string, List<object>>();
+        var groupOrder = new List<string>();
+        int total = 0;
+        foreach (IIslandDefinition def in mode.Islands.AllDefinitions)
+        {
+            string groupId = "";
+            try
+            {
+                if (def.CustomData.TryGet<IIslandDefinitionGroup>(out IIslandDefinitionGroup group) && group != null) groupId = group.Id.ToString();
+            }
+            catch { }
+
+            var chunkList = new List<object>();
+            string size = null;
+            try
+            {
+                IReadOnlyList<ChunkVector> positions = def.Layout.GetChunkPositions();
+                int minX = int.MaxValue, minY = int.MaxValue, maxX = int.MinValue, maxY = int.MinValue;
+                foreach (ChunkVector cv in positions)
+                {
+                    chunkList.Add(new Dictionary<string, object> { ["x"] = cv.x, ["y"] = cv.y, ["z"] = (int)cv.z });
+                    minX = Math.Min(minX, cv.x); maxX = Math.Max(maxX, cv.x);
+                    minY = Math.Min(minY, cv.y); maxY = Math.Max(maxY, cv.y);
+                }
+                if (positions.Count > 0) size = (maxX - minX + 1) + "x" + (maxY - minY + 1);
+            }
+            catch { }
+
+            int? chunkCost = null;
+            try
+            {
+                if (def.CustomData.TryGet<ChunkCostProvider>(out ChunkCostProvider cp) && cp != null) chunkCost = cp.ChunkCost.Amount;
+            }
+            catch { }
+
+            var entry = new Dictionary<string, object>
+            {
+                ["id"] = def.Id.ToString(),
+                ["group"] = groupId,
+                ["chunks"] = chunkList,
+                ["chunk_count"] = chunkList.Count,
+                ["size"] = size,
+                ["chunk_cost"] = chunkCost
+            };
+            if (!byGroup.TryGetValue(groupId, out var list))
+            {
+                list = new List<object>();
+                byGroup[groupId] = list;
+                groupOrder.Add(groupId);
+            }
+            list.Add(entry);
+            total++;
+        }
+        var groups = new List<object>();
+        foreach (string gid in groupOrder)
+        {
+            groups.Add(new Dictionary<string, object> { ["group"] = gid, ["definitions"] = byGroup[gid] });
+        }
+        return new Dictionary<string, object> { ["groups"] = groups, ["group_count"] = groups.Count, ["definition_count"] = total };
+    }
+
+    private static object PlaceIslands(JObject p)
+    {
+        GameSessionOrchestrator session = RequireSession();
+        IMapModel map = Field<IMapModel>(session, "MapModel");
+        GameMode mode = Field<GameMode>(session, "Mode");
+        Player player = session.LocalPlayer;
+        PlayerActionManager actions = Field<PlayerActionManager>(session, "PlayerActions");
+
+        JArray items = p["items"] as JArray;
+        if (items == null || items.Count == 0)
+        {
+            throw new RpcException("MISSING_PARAM", "items[] is required: [{chunk_x, chunk_y, definition, rotation?, z?, force?}]");
+        }
+        bool defaultForce = p["force"]?.Value<bool?>() ?? true;
+        IInteractionMode interactionMode = GetInteractionMode(actions);
+
+        var results = new List<object>();
+        int succeeded = 0;
+        foreach (JToken token in items)
+        {
+            var item = token as JObject;
+            if (item == null)
+            {
+                results.Add(new Dictionary<string, object> { ["ok"] = false, ["error"] = "item must be an object" });
+                continue;
+            }
+            var entry = new Dictionary<string, object>();
+            try
+            {
+                int chunkX = RequireInt(item, "chunk_x");
+                int chunkY = RequireInt(item, "chunk_y");
+                int chunkZ = item["z"]?.Value<int?>() ?? 0;
+                int rotation = ((item["rotation"]?.Value<int?>() ?? 0) % 4 + 4) % 4;
+                string definitionName = item["definition"]?.Value<string>();
+                bool force = item["force"]?.Value<bool?>() ?? defaultForce;
+                entry["chunk_x"] = chunkX; entry["chunk_y"] = chunkY; entry["chunk_z"] = chunkZ; entry["rotation"] = rotation;
+
+                if (string.IsNullOrWhiteSpace(definitionName))
+                {
+                    entry["ok"] = false; entry["error"] = "missing_definition";
+                    results.Add(entry); continue;
+                }
+                IIslandDefinition def = ResolveIslandDefinition(mode, definitionName.Trim());
+                if (def == null)
+                {
+                    entry["ok"] = false; entry["error"] = "unknown_island_definition";
+                    results.Add(entry); continue;
+                }
+                entry["definition"] = def.Id.ToString();
+
+                var origin = new GlobalChunkCoordinate(chunkX, chunkY, (short)chunkZ);
+                if (map.TryGetIsland(origin, out _))
+                {
+                    entry["ok"] = false; entry["error"] = "chunk_occupied";
+                    results.Add(entry); continue;
+                }
+                bool overlap = false;
+                try
+                {
+                    foreach (ChunkVector cv in def.Layout.GetChunkPositions())
+                    {
+                        var gc = new GlobalChunkCoordinate(chunkX + cv.x, chunkY + cv.y, (short)(chunkZ + cv.z));
+                        if (map.TryGetIsland(gc, out _)) { overlap = true; break; }
+                    }
+                }
+                catch { }
+                if (overlap)
+                {
+                    entry["ok"] = false; entry["error"] = "chunk_occupied";
+                    results.Add(entry); continue;
+                }
+
+                IIslandConfiguration configuration = null;
+                try
+                {
+                    if (def.TryCreateConfiguration(out IIslandConfiguration created)) configuration = created;
+                }
+                catch { }
+
+                var payload = new ActionModifyIsland.Payload(
+                    new List<ActionModifyIsland.PlacePayload>
+                    {
+                        new ActionModifyIsland.PlacePayload(def, configuration, origin, new GridRotation((byte)rotation))
+                    },
+                    ignorePlacementBlueprintCost: true);
+                var action = new ActionModifyIsland(map, player, payload);
+                bool ok = false;
+                try
+                {
+                    ok = actions.TryExecuteActionImmediate(action);
+                    if (!ok && force)
+                    {
+                        ok = action.TryExecute_INTERNAL(out _, interactionMode, skipChecks_INTERNAL: true);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    entry["ok"] = false;
+                    entry["error"] = ex.GetType().Name + ": " + ex.Message;
+                    results.Add(entry); continue;
+                }
+                entry["ok"] = ok;
+                if (!ok)
+                {
+                    entry["error"] = "island_placement_rejected";
+                }
+                else
+                {
+                    succeeded++;
+                    if (map.TryGetIsland(origin, out IslandModel placed) && placed.Definition != null)
+                    {
+                        entry["island"] = IslandToObj(placed);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                entry["ok"] = false;
+                entry["error"] = ex.GetType().Name + ": " + ex.Message;
+            }
+            results.Add(entry);
+        }
+        return new Dictionary<string, object> { ["succeeded"] = succeeded, ["failed"] = results.Count - succeeded, ["results"] = results };
+    }
+
+    private static object DeleteIslands(JObject p)
+    {
+        GameSessionOrchestrator session = RequireSession();
+        IMapModel map = Field<IMapModel>(session, "MapModel");
+        Player player = session.LocalPlayer;
+        PlayerActionManager actions = Field<PlayerActionManager>(session, "PlayerActions");
+
+        JArray ids = (p["ids"] ?? p["island_ids"]) as JArray;
+        if (ids == null || ids.Count == 0)
+        {
+            throw new RpcException("MISSING_PARAM", "ids[] (island ids) is required");
+        }
+        bool force = p["force"]?.Value<bool?>() ?? true;
+        IInteractionMode interactionMode = GetInteractionMode(actions);
+
+        var results = new List<object>();
+        var deletePayload = new List<ActionModifyIsland.DeletePayload>();
+        var described = new List<object>();
+        var seen = new HashSet<string>();
+        var found = new Dictionary<string, IslandModel>();
+        foreach (IslandModel island in map.Islands) found[island.Id.ToString()] = island;
+
+        foreach (JToken token in ids)
+        {
+            string id = token?.ToString() ?? "";
+            if (!seen.Add(id)) continue;
+            if (found.TryGetValue(id, out IslandModel island) && island.Definition != null)
+            {
+                deletePayload.Add(new ActionModifyIsland.DeletePayload(island.Id));
+                described.Add(IslandToObj(island));
+            }
+            else
+            {
+                results.Add(new Dictionary<string, object> { ["ok"] = false, ["id"] = id, ["error"] = "island_not_found" });
+            }
+        }
+
+        bool executed = false;
+        string batchError = null;
+        if (deletePayload.Count > 0)
+        {
+            try
+            {
+                var payload = new ActionModifyIsland.Payload(deletePayload, ignorePlacementBlueprintCost: true, refundDeletionBlueprintCost: false);
+                var action = new ActionModifyIsland(map, player, payload);
+                executed = actions.TryExecuteActionImmediate(action);
+                if (!executed && force)
+                {
+                    executed = action.TryExecute_INTERNAL(out _, interactionMode, skipChecks_INTERNAL: true);
+                }
+                if (!executed) batchError = "island_delete_rejected";
+            }
+            catch (Exception ex)
+            {
+                batchError = ex.GetType().Name + ": " + ex.Message;
+            }
+        }
+        foreach (object d in described)
+        {
+            results.Add(new Dictionary<string, object> { ["ok"] = executed, ["island"] = d, ["error"] = batchError });
+        }
+        return new Dictionary<string, object>
+        {
+            ["deleted"] = executed ? deletePayload.Count : 0,
+            ["requested"] = deletePayload.Count,
+            ["results"] = results
         };
     }
 

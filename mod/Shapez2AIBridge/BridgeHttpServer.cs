@@ -19,6 +19,7 @@ public class BridgeHttpServer
     private Thread _thread;
     private volatile bool _running;
     private const int MainThreadTimeoutMs = 15000;
+    private const int ScheduledActionTimeoutMs = 12000;
 
     public BridgeHttpServer(int port)
     {
@@ -144,7 +145,16 @@ public class BridgeHttpServer
 
             try
             {
-                return BridgePump.RunSync(() => GameBridge.HandleRpc(action, parameters), MainThreadTimeoutMs);
+                string response = BridgePump.RunSync(() => GameBridge.HandleRpc(action, parameters), MainThreadTimeoutMs);
+                // Session actions are scheduled into the game's own action queue and executed on the next
+                // tick inside the safe window (after the background simulation update is finalized).
+                // Wait here on the HTTP worker thread so RPC callers still get a synchronous answer.
+                string jobId = GameBridge.TryGetPendingJobId(response);
+                if (jobId != null)
+                {
+                    response = GameBridge.WaitForJob(jobId, ScheduledActionTimeoutMs);
+                }
+                return response;
             }
             catch (TimeoutException)
             {

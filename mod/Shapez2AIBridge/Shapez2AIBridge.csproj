@@ -8,7 +8,9 @@
     <Nullable>disable</Nullable>
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
-    <Version>0.0.1</Version>
+    <Version>0.0.2</Version>
+    <Authors>blackyc</Authors>
+    <Copyright>Copyright (c) 2026 blackyc</Copyright>
     <NoWarn>$(NoWarn);CS0618;CS8632</NoWarn>
     <!-- Path to the game's Managed folder. Override with -p:GameManagedDir=... -->
     <GameManagedDir Condition="'$(GameManagedDir)' == ''">E:\shapez 2\shapez 2_Data\Managed</GameManagedDir>

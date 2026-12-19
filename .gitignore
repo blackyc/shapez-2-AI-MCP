@@ -179,3 +179,10 @@ cython_debug/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
+# Shapez 2 AI MCP - local build output / mod install artifacts
+mod/Shapez2AIBridge/bin/
+mod/Shapez2AIBridge/obj/
+*.spz2
+
+# WorkBuddy / agent workspace data (never commit)
+.workbuddy/

@@ -3,17 +3,22 @@
 面向 **shapez 2**（Unity，实测版本 `1.3.0-rc1`）的 AI 控制层：游戏内 C# mod（本地 HTTP RPC 桥 + 游戏内 AI 连接 HUD） + 零依赖 Python MCP stdio 服务器 + 二代专用知识库/工具。
 本项目是 **shapez 2 独立仓库**：不包含、不引用一代（`shapez-ai`）的任何代码、数据或知识库；**只沿用其分层架构**（HUD ↔ bridge ↔ MCP ↔ knowledge/tools/tests）。
 
+- **作者 / Author**：blackyc
+- **许可 / License**：MIT（见 `LICENSE`）
+- **版本 / Version**：`0.0.2`（桥接 mod、MCP 服务器、manifest 统一版本号）
+
 ```
 MCP Client (WorkBuddy / Cursor / Claude ...)
         │  stdio JSON-RPC (MCP) + 每 4s 一次 client_heartbeat
         ▼
-mcp_server.py                         ← 15 个 MCP 工具，纯标准库
+mcp_server.py                         ← 22 个 MCP 工具，纯标准库
         │  HTTP POST http://127.0.0.1:8765/api/rpc
         ▼
-Shapez2AIBridge (游戏内 mod 0.0.1)     ← 仅监听 127.0.0.1
+Shapez2AIBridge (游戏内 mod 0.0.2)     ← 仅监听 127.0.0.1
         ├─ AIBridgeHud (OnGUI)        ← 游戏内 HUD：连接状态 / 暂停恢复 / FPS / 提示 / 拖动 / 折叠
         │       ▲ BridgeState（心跳、暂停、最近操作）
-        └─ BridgePump.Update → 主线程队列 → GameSessionOrchestrator / MapModel / ResearchManager / PlayerActionManager
+        └─ BridgePump.Update → 主线程队列 → 会话类 RPC 转成 PlayerAction 交给
+           PlayerActions.ExecuteScheduledActions（Tick 内仿真更新收尾后的安全窗口）→ GameSessionOrchestrator / MapModel / ResearchManager
 ```
 
 ## 游戏内 HUD（AI 连接界面）
@@ -23,7 +28,7 @@ Shapez2AIBridge (游戏内 mod 0.0.1)     ← 仅监听 127.0.0.1
 | 元素 | 表现 |
 | --- | --- |
 | 状态圆点 | 绿 = MCP 客户端在线（12s 内收到心跳）；红 = 未连接；琥珀 = 已暂停 |
-| 标题 | `SHAPEZ AI 2 v0.0.1` |
+| 标题 | `SHAPEZ AI 2 v0.0.2` |
 | 按钮 | 运行中显示 `暂停 AI`（紫）；暂停后显示 `恢复 AI`（琥珀）。暂停时 `place_buildings` / `delete_buildings` / `set_simulation_speed` 返回 `AI_PAUSED`，只读工具不受影响 |
 | 状态徽标 | `已连接` / `未连接` / `已暂停` |
 | FPS | 实时帧率（青色） |
@@ -42,7 +47,7 @@ Shapez2AIBridge (游戏内 mod 0.0.1)     ← 仅监听 127.0.0.1
 | `mcp_config.example.json` | MCP 客户端配置示例 |
 | `knowledge/` | **二代专用**知识库：`catalog/buildings.json|md|index.json`（实机导出，见 `knowledge/README.md`） |
 | `tools/export_catalog.py` | 从实机桥接导出建筑目录快照到 `knowledge/catalog/`（含 sha256 索引） |
-| `tests/` | 21 个单测：MCP 协议/工具映射/心跳（13+4）、目录导出（4），全部假桥，不依赖游戏 |
+| `tests/` | 31 个单测：MCP 协议/工具映射/心跳（18+4）、本地形状解析（9）、目录导出（4），全部假桥，不依赖游戏 |
 
 ## 快速开始
 
@@ -53,7 +58,7 @@ Shapez2AIBridge (游戏内 mod 0.0.1)     ← 仅监听 127.0.0.1
 
 环境变量：`SHAPEZ2_BRIDGE_URL`（默认 `http://127.0.0.1:8765`）、`SHAPEZ2_AI_TIMEOUT`（秒，默认 15）、`SHAPEZ2_AI_CLIENT`（HUD 显示的客户端名，默认 `MCP Client`）；mod 端口可用 `SHAPEZ2_AI_PORT` 或 DLL 同目录 `bridge_config.json`（`{"port": 8765}`）覆盖。
 
-## MCP 工具（15 个）
+## MCP 工具（22 个）
 
 | 工具 | 作用 | 主要参数 |
 | --- | --- | --- |
@@ -62,9 +67,16 @@ Shapez2AIBridge (游戏内 mod 0.0.1)     ← 仅监听 127.0.0.1
 | `get_game_state` | 实时快照：暂停/倍速、镜头、计数、研究里程碑 + 玩家等级目标 + Hub 库存、岛屿、建筑 | `include_buildings`(true) `include_islands`(true) `max_buildings`(500) |
 | `get_goals` | 目标与进度：研究里程碑各线成本/已存、Hub 库存、玩家等级目标、已解锁研究、线性升级等级 | — |
 | `list_buildings` | 按坐标盒/层/定义子串/岛屿过滤建筑 | `x y z radius definition island limit` |
-| `inspect_tile` | 单格详情：建筑、所属岛屿、岛内局部坐标、是否可建 | `x y z` |
+| `inspect_tile` | 单格详情：建筑、所属岛屿、岛内局部坐标、是否可建、是否 notch 瓦片、所在区块坐标与区块资源（shape/fluid） | `x y z` |
 | `get_building_catalog` | 全部建筑组与 definition id、`player_buildable` | — |
-| `get_island_tiles` | 某岛屿各层可建瓦片 ASCII 图（`#` 可建空位、`B` 已占、`.` 不可建、空格非岛屿） | `island_id layers` |
+| `get_building_info` | 单个建筑详情：所属组、占用瓦片 footprint、尺寸、全部连接口（相对坐标/朝向/`item_in·item_out·fluid_in·fluid_out·signal_*`） | `definition` |
+| `get_shape_legend` | 当前会话的形状部件/颜色码表（code+name、是否可着色、玩家可得颜色码） | — |
+| `get_resources` | 扫描并列出地图上的形状/流体资源矿脉：形状码或流体名+颜色码、规模（区块数）、中心区块/瓦片坐标、边界、全部矿脉区块；按距中心排序 | `x y`(全局区块坐标) `radius_superchunks`(0..3, 默认1) `limit` |
+| `get_island_catalog` | 全部岛屿（平台）定义按组列出：id、占用区块 footprint、尺寸、区块成本 | — |
+| `get_island_tiles` | 某岛屿各层可建瓦片 ASCII 图（`#` 可建空位、`n` notch 瓦片（多数建筑不可放）、`B` 已占、`.` 不可建、空格非岛屿） | `island_id layers` |
+| `place_islands` | 批量放置岛屿/平台（走游戏 `ActionModifyIsland`，自动防重叠，`force` 时跳过解锁/成本校验） | `items[{chunk_x,chunk_y,z?,rotation?,definition,force?}] force`(true) |
+| `delete_islands` | 按岛屿 id 批量删除岛屿（连同岛上建筑，一次游戏动作） | `ids[] force`(true) |
+| `analyze_shape` | **本地工具**（不访问游戏）：解码形状码为逐层逐象限（TR/BR/BL/TL）的形状/颜色，支持 `rotate=cw||ccw||180` 返回旋转后形状码 | `shape rotate` |
 | `place_buildings` | 批量放置（走游戏 `ActionModifyBuildings`），逐项返回结果 | `items[{x,y,z?,rotation?,definition,force?}] force`(true) |
 | `delete_buildings` | 按坐标 `items[{x,y,z?}]` 或建筑 `ids[]` 批量删除 | `items ids force`(true) |
 | `set_simulation_speed` | 暂停/恢复/调速（0..25） | `paused speed` |
@@ -83,7 +95,9 @@ Shapez2AIBridge (游戏内 mod 0.0.1)     ← 仅监听 127.0.0.1
 ## HTTP RPC（调试直连）
 
 `POST /api/rpc`，body `{"action":"<name>","params":{...}}`，回复 `{"ok":true,"result":...}` 或 `{"ok":false,"error":{"code","message"}}`。
-动作：`ping` `client_heartbeat` `hud_status` `set_ai_paused` `state` `get_goals` `list_buildings` `inspect_tile` `catalog` `island_tiles` `place_buildings` `delete_buildings` `set_speed` `set_camera` `undo` `redo` `screenshot`。`GET /api/health` 不需要游戏会话，`ping`/`client_heartbeat`/`hud_status`/`screenshot` 不需要游戏会话。
+动作：`ping` `client_heartbeat` `hud_status` `set_ai_paused` `state` `get_goals` `list_buildings` `inspect_tile` `catalog` `building_info` `shape_legend` `resources` `island_catalog` `island_tiles` `place_islands` `delete_islands` `place_buildings` `delete_buildings` `set_speed` `set_camera` `undo` `redo` `screenshot` `job_poll`。`GET /api/health` 不需要游戏会话，`ping`/`client_heartbeat`/`hud_status`/`set_ai_paused`/`set_camera`/`screenshot`/`job_poll` 不需要游戏会话。
+
+**安全调度（0.0.2 修复）**：游戏的仿真是后台线程异步更新的（`Simulator.StartAsynchronousUpdate` → `CurrentUpdate` 置位直到下一帧 `FinalizeLogicUpdate`），此前在 Unity `Update` 里直接执行 `ActionModifyBuildings` 会间歇性抛 `InvalidOperationException: SimulationGraph is currently updating`。0.0.2 起所有涉及会话的读/写 RPC 都包装成 `BridgeAction`（`PlayerActionMode.Ignored`）通过 `PlayerActionManager.TryScheduleAction` 入队，在游戏自己的 `ExecuteScheduledActions()` 安全窗口执行；HTTP 工作线程阻塞等待任务完成信号后返回，对外仍是同步响应（可选的 `job_poll` 供异步调试）。
 
 ```bash
 curl.exe -s http://127.0.0.1:8765/api/rpc -H "Content-Type: application/json" -d "{\"action\":\"hud_status\",\"params\":{}}"
@@ -105,8 +119,15 @@ dotnet build -c Release            # 默认引用 E:\shapez 2\shapez 2_Data\Mana
 ## 测试与实机验证
 
 ```powershell
-python -m unittest discover -s tests -t .      # 21 tests OK
+python -m unittest discover -s tests -t .      # 31 tests OK
 ```
+
+实机（2026-12-19，shapez 2 `1.3.0-rc1`，mod `0.0.2` 复验）：
+- 安全调度：25 倍速下连续 `place_buildings` / `delete_buildings` 全部成功，`Player.log` 中 `SimulationGraph is currently updating` 异常计数为 0；会话类 RPC 延迟 11–56 ms。
+- `resources`（radius 0）：返回 13 条形状矿脉（`CuCuCuCu`、`RuRuRuRu`、`CrCuCuCu`、`RbRuRbRu` 等）与 2 条流体矿脉（Red 147 区块 @ 区块 (-13,20)、Blue 162 区块 @ (20,12)）；`island_catalog` 返回 62 组 / 160 个岛屿定义（含 `Foundation_*` 平台、`Layout_ShapeMiner`、`Layout_FluidMiner`、`Layout_HUB`）。
+- `place_islands(Foundation_1x2 @ 区块 4,4)` → 成功创建岛屿 id 2（bounds 80..119 × 80..99 瓦片），`island_tiles` 返回 40×20 ASCII 图，`delete_islands([2])` 后岛屿列表恢复仅 Hub。
+- `building_info(BeltDefaultVariant)`：1×1、`item_in` West / `item_out` East；`shape_legend` 返回实机部件码 `C/R/S/W/P/c/X/Y` 与颜色码 `r/g/b/c/m/y/w/k/u`。
+- `inspect_tile(-10,-10)` 新增 `chunk` 与 `resource` 字段，Hub 实心区域放置/删除成功。
 
 实机（2026-12-19，shapez 2 `1.3.0-rc1`，mod 1.1.0 HUD 复验，全部版本号统一为 `0.0.1` 后复验）：
 - mod 被原版加载器识别并监听 8765；`state` 返回 `Milestone_FluidPainting`、Hub 库存、`Layout_HUB` 60×60 瓦片图。
@@ -119,8 +140,9 @@ python -m unittest discover -s tests -t .      # 21 tests OK
 
 ## 已知边界 / 后续
 
+- `place_islands` / `delete_islands` 的 `force` 回退路径通过 `skipChecks_INTERNAL` 绕过解锁/区块货币检查，仍要求 footprint 不与其他岛屿重叠且地图可创建。
 - HUD 的拖动与折叠为指针交互，逻辑已实现但未做自动化点击测试（位置/折叠已用 `PlayerPrefs` 持久化）；窗口分辨率变化时按 `height/1080` 缩放并自动夹回屏幕内。
-- 未实现：蓝图导入导出、岛屿（平台）放置/删除、存档读写。`undo`/`redo` 为调度式（下一 tick 生效），返回的 `can_undo/can_redo` 是调度前的栈状态；`set_camera` 以整瓦片坐标定位（世界坐标由 `GlobalTileCoordinate.ToCenter_W()` 换算）。
+- 未实现：蓝图导入导出、存档读写；`undo`/`redo` 对 `force` 回退路径的岛屿放置不入撤销栈（正常路径入栈）。`undo`/`redo` 为调度式（下一 tick 生效），返回的 `can_undo/can_redo` 是调度前的栈状态；`set_camera` 以整瓦片坐标定位（世界坐标由 `GlobalTileCoordinate.ToCenter_W()` 换算）。
 - mod 通过反射读游戏私有字段，游戏大版本更新后字段名可能变化；`GameVersionSupportRange` 限定 `>=1.3.0`。
 - 只监听 `127.0.0.1`、无鉴权（本机任意进程可调用，等同本地作弊工具）；`DisablesAchievements=true`。
 - `place_buildings` 逐项执行，建筑配置使用 `definition.CreateConfiguration()` 默认值。

@@ -103,7 +103,14 @@ class McpServerTests(unittest.TestCase):
             "list_buildings",
             "inspect_tile",
             "get_building_catalog",
+            "get_building_info",
+            "get_shape_legend",
+            "get_resources",
+            "get_island_catalog",
             "get_island_tiles",
+            "place_islands",
+            "delete_islands",
+            "analyze_shape",
             "place_buildings",
             "delete_buildings",
             "set_simulation_speed",
@@ -216,6 +223,102 @@ class McpServerTests(unittest.TestCase):
         result = mcp_server.call_tool("place_buildings", {"items": [{"x": 0, "y": 0, "definition": "BeltDefaultVariant"}]})
         self.assertTrue(result["isError"])
         self.assertEqual(json.loads(result["content"][0]["text"])["error"]["code"], "AI_PAUSED")
+
+    # ---- new tools (0.0.2): resources / islands / metadata / local shape analysis ----
+
+    def test_get_building_info_maps_to_building_info(self):
+        result = mcp_server.call_tool("get_building_info", {"definition": "BeltDefaultVariant"})
+        self.assertFalse(result["isError"])
+        call = STATE.calls[-1]["body"]
+        self.assertEqual(call, {"action": "building_info", "params": {"definition": "BeltDefaultVariant"}})
+
+    def test_get_shape_legend_and_island_catalog_mapping(self):
+        mcp_server.call_tool("get_shape_legend", {})
+        self.assertEqual(STATE.calls[-1]["body"], {"action": "shape_legend", "params": {}})
+        mcp_server.call_tool("get_island_catalog", {})
+        self.assertEqual(STATE.calls[-1]["body"], {"action": "island_catalog", "params": {}})
+
+    def test_get_resources_forwards_scan_args(self):
+        mcp_server.call_tool("get_resources", {"x": 3, "y": -2, "radius_superchunks": 2, "limit": 50})
+        self.assertEqual(
+            STATE.calls[-1]["body"],
+            {"action": "resources", "params": {"x": 3, "y": -2, "radius_superchunks": 2, "limit": 50}},
+        )
+
+    def test_place_and_delete_islands_mapping(self):
+        items = [{"chunk_x": 4, "chunk_y": 0, "definition": "Foundation_4x4", "rotation": 1}]
+        mcp_server.call_tool("place_islands", {"items": items})
+        self.assertEqual(STATE.calls[-1]["body"], {"action": "place_islands", "params": {"items": items}})
+        mcp_server.call_tool("delete_islands", {"ids": ["7"]})
+        self.assertEqual(STATE.calls[-1]["body"], {"action": "delete_islands", "params": {"ids": ["7"]}})
+
+    def test_analyze_shape_decodes_layers_and_quadrants(self):
+        result = mcp_server.call_tool("analyze_shape", {"shape": "RbRbRbRb:CrCrCrCr"})
+        self.assertFalse(result["isError"])
+        payload = json.loads(result["content"][0]["text"])
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["layer_count"], 2)
+        self.assertEqual(payload["part_count"], 4)
+        top = payload["layers"][0]["parts"]
+        self.assertEqual([p["quadrant"] for p in top], ["TR", "BR", "BL", "TL"])
+        self.assertEqual(top[0]["shape_code"], "R")
+        self.assertEqual(top[0]["color_code"], "b")
+        self.assertEqual(top[0]["color_name"], "Blue")
+        bottom = payload["layers"][1]["parts"]
+        self.assertEqual(bottom[0]["shape_name"], "Circle")
+        self.assertEqual(bottom[0]["color_name"], "Red")
+
+    def test_analyze_shape_handles_empty_quadrants(self):
+        result = mcp_server.call_tool("analyze_shape", {"shape": "CrCr----"})
+        payload = json.loads(result["content"][0]["text"])
+        parts = payload["layers"][0]["parts"]
+        self.assertEqual([p["empty"] for p in parts], [False, False, True, True])
+        self.assertIsNone(parts[3]["shape_code"])
+        self.assertEqual(payload["layers"][0]["filled_quadrants"], 2)
+
+    def test_analyze_shape_rotates_every_layer(self):
+        cw = json.loads(mcp_server.call_tool("analyze_shape", {"shape": "CrCr----", "rotate": "cw"})["content"][0]["text"])
+        # TR+BR (right half) rotated clockwise becomes BR+BL (bottom half)
+        self.assertEqual(cw["shape"], "--CrCr--")
+        ccw = json.loads(mcp_server.call_tool("analyze_shape", {"shape": "CrCr----", "rotate": "ccw"})["content"][0]["text"])
+        self.assertEqual(ccw["shape"], "Cr----Cr")
+        twice = json.loads(mcp_server.call_tool("analyze_shape", {"shape": "CrCr----", "rotate": "180"})["content"][0]["text"])
+        self.assertEqual(twice["shape"], "----CrCr")
+
+    def test_analyze_shape_rejects_bad_input(self):
+        bad = mcp_server.call_tool("analyze_shape", {"shape": "CrC"})
+        self.assertTrue(bad["isError"])
+        self.assertEqual(json.loads(bad["content"][0]["text"])["error"]["code"], "INVALID_SHAPE")
+        empty = mcp_server.call_tool("analyze_shape", {"shape": "--------"})
+        self.assertEqual(json.loads(empty["content"][0]["text"])["error"]["code"], "INVALID_SHAPE")
+        bad_rot = mcp_server.call_tool("analyze_shape", {"shape": "CuCuCuCu", "rotate": "up"})
+        self.assertEqual(json.loads(bad_rot["content"][0]["text"])["error"]["code"], "INVALID_SHAPE")
+        bad_arg = mcp_server.call_tool("analyze_shape", {"shape": "CuCuCuCu", "bogus": 1})
+        self.assertEqual(json.loads(bad_arg["content"][0]["text"])["error"]["code"], "INVALID_ARGS")
+        self.assertEqual(STATE.calls, [])
+
+    def test_analyze_shape_does_not_call_bridge(self):
+        mcp_server.call_tool("analyze_shape", {"shape": "CuCuCuCu"})
+        self.assertEqual(STATE.calls, [])
+
+    def test_serve_loop_survives_bad_messages(self):
+        stdin = io.StringIO(
+            "not json\n"
+            + json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+            + "\n"
+            + json.dumps([])
+            + "\n"
+            + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "analyze_shape", "arguments": {"shape": "CrCr----"}}})
+            + "\n"
+        )
+        stdout = io.StringIO()
+        mcp_server.serve(stdin, stdout)
+        lines = [json.loads(line) for line in stdout.getvalue().splitlines() if line.strip()]
+        self.assertEqual(lines[0]["error"]["code"], -32700)
+        self.assertEqual(lines[1]["id"], 1)
+        self.assertEqual(lines[2]["error"]["code"], -32600)
+        self.assertEqual(lines[3]["id"], 2)
+        self.assertFalse(lines[3]["result"]["isError"])
 
     def test_heartbeat_helper_sends_client_heartbeat(self):
         result = mcp_server._send_heartbeat()
