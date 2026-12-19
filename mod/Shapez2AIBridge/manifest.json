@@ -1,0 +1,13 @@
+{
+  "Version": "0.0.1",
+  "Description": "Local HTTP bridge that exposes the running Shapez 2 session to an external AI agent (MCP server).",
+  "Author": "shapez-AI",
+  "AffectsSaveGames": false,
+  "DisablesAchievements": true,
+  "GameVersionSupportRange": ">=1.3.0",
+  "Assemblies": [
+    "Shapez2AIBridge.dll"
+  ],
+  "Dependencies": [],
+  "Conflicts": []
+}

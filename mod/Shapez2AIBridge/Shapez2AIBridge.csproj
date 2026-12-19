@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <AssemblyName>Shapez2AIBridge</AssemblyName>
+    <RootNamespace></RootNamespace>
+    <Nullable>disable</Nullable>
+    <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Version>0.0.1</Version>
+    <NoWarn>$(NoWarn);CS0618;CS8632</NoWarn>
+    <!-- Path to the game's Managed folder. Override with -p:GameManagedDir=... -->
+    <GameManagedDir Condition="'$(GameManagedDir)' == ''">E:\shapez 2\shapez 2_Data\Managed</GameManagedDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Core"><HintPath>$(GameManagedDir)\Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>$(GameManagedDir)\UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.IMGUIModule"><HintPath>$(GameManagedDir)\UnityEngine.IMGUIModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.TextRenderingModule"><HintPath>$(GameManagedDir)\UnityEngine.TextRenderingModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.ScreenCaptureModule"><HintPath>$(GameManagedDir)\UnityEngine.ScreenCaptureModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(GameManagedDir)\Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Game.Core"><HintPath>$(GameManagedDir)\Game.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Game.Core.Modding"><HintPath>$(GameManagedDir)\Game.Core.Modding.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Game.Core.Coordinates"><HintPath>$(GameManagedDir)\Game.Core.Coordinates.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Game.Core.Content"><HintPath>$(GameManagedDir)\Game.Core.Content.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Game.Core.Blueprint"><HintPath>$(GameManagedDir)\Game.Core.Blueprint.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Game.Core.Map"><HintPath>$(GameManagedDir)\Game.Core.Map.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Game.Core.Map.Layout"><HintPath>$(GameManagedDir)\Game.Core.Map.Layout.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.Mathematics"><HintPath>$(GameManagedDir)\Unity.Mathematics.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Game.Core.Map.Model"><HintPath>$(GameManagedDir)\Game.Core.Map.Model.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Game.Core.Map.Layout.Model"><HintPath>$(GameManagedDir)\Game.Core.Map.Layout.Model.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Game.Core.Map.Simulation"><HintPath>$(GameManagedDir)\Game.Core.Map.Simulation.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Game.Content.Features"><HintPath>$(GameManagedDir)\Game.Content.Features.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Game.Content"><HintPath>$(GameManagedDir)\Game.Content.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Game.Orchestration"><HintPath>$(GameManagedDir)\Game.Orchestration.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="SPZGameAssembly"><HintPath>$(GameManagedDir)\SPZGameAssembly.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "shapez2-ai": {
+      "command": "python",
+      "args": [
+        "C:\\Users\\tabe\\Desktop\\shapez 2 AI MCP\\mcp_server.py"
+      ],
+      "env": {
+        "SHAPEZ2_BRIDGE_URL": "http://127.0.0.1:8765"
+      }
+    }
+  }
+}

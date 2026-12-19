@@ -1,0 +1,12 @@
+{
+  "schema": "shapez2-catalog/v1",
+  "generated_at": "2026-12-19T14:02:34+00:00",
+  "files": {
+    "buildings.json": {
+      "sha256": "7bd9dac292d86a87a989c83c1d4e948108bdbeb7c55aa82d7eb26d35c1a3be3b"
+    },
+    "buildings.md": {
+      "sha256": "ba32ddfdc7cfad677d7c7717ff6de07779b1ff766bd433a9991c1a9504fe912e"
+    }
+  }
+}

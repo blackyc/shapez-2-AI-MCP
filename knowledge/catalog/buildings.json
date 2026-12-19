@@ -1,0 +1,960 @@
+{
+  "schema": "shapez2-catalog/v1",
+  "generated_at": "2026-12-19T14:02:34+00:00",
+  "source": {
+    "bridge_action": "catalog"
+  },
+  "game_version": "1.3.0-rc1",
+  "mod_version": "0.0.1",
+  "counts": {
+    "groups": 67,
+    "definitions": 131
+  },
+  "groups": [
+    {
+      "group": "BeltDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "BeltDefaultForwardInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "BeltDefaultLeftInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "BeltDefaultLeftInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "BeltFilterDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "BeltFilterDefaultInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "BeltFilterDefaultInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "BeltPortReceiverVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "BeltPortReceiverInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "BeltPortSenderVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "BeltPortSenderInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "BeltReaderDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "BeltReaderDefaultInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "BeltReaderDefaultInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "ButtonDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "ButtonDefaultInternalVariant",
+          "configurable": true
+        }
+      ]
+    },
+    {
+      "group": "ConstantSignalDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "ConstantSignalDefaultInternalVariant",
+          "configurable": true
+        }
+      ]
+    },
+    {
+      "group": "CrystalGeneratorDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "CrystalGeneratorDefaultInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "CrystalGeneratorDefaultInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "CutterDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "CutterDefaultInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "CutterDefaultInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "CutterHalfVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "CutterHalfInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "DisplayDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "DisplayDefaultInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "Display2x2Variant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "Display2x2InternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "Display2x2InternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "Display3x3Variant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "Display3x3InternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "Display3x3InternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "ExtractorDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "ExtractorDefaultInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "FluidPortReceiverVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "FluidPortReceiverInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "FluidPortSenderVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "FluidPortSenderInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "FluidStorageDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "FluidStorageDefaultInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "FluidStorageDefaultInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "HalvesSwapperDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "HalvesSwapperDefaultInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "LabelDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "LabelDefaultInternalVariant",
+          "configurable": true
+        }
+      ]
+    },
+    {
+      "group": "Lift1LayerVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "Lift1DownBackwardInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "Lift1DownForwardInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "Lift1DownLeftInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "Lift1DownLeftInternalVariantMirrored",
+          "configurable": false
+        },
+        {
+          "id": "Lift1UpBackwardInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "Lift1UpForwardInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "Lift1UpLeftInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "Lift1UpLeftInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "Lift2LayerVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "Lift2DownBackwardInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "Lift2DownForwardInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "Lift2DownLeftInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "Lift2DownLeftInternalVariantMirrored",
+          "configurable": false
+        },
+        {
+          "id": "Lift2UpBackwardInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "Lift2UpForwardInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "Lift2UpLeftInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "Lift2UpLeftInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "LogicGateAndVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "LogicGateAndInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "LogicGateCompareVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "LogicGateCompareInternalVariant",
+          "configurable": true
+        },
+        {
+          "id": "LogicGateCompareInternalVariantMirrored",
+          "configurable": true
+        }
+      ]
+    },
+    {
+      "group": "LogicGateIfVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "LogicGateIfInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "LogicGateIfInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "LogicGateNotVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "LogicGateNotInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "LogicGateOrVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "LogicGateOrInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "LogicGateXOrVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "LogicGateXOrInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "Merger2To1Variant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "Merger2To1LInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "Merger2To1LInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "Merger3To1Variant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "Merger3To1InternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "MergerTShapeVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "MergerTShapeInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "MixerDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "MixerDefaultInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "MixerDefaultInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "PainterDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "PainterDefaultInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "PainterDefaultInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "PinPusherDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "PinPusherDefaultInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "Pipe1LayerVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "PipeUpBackwardInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "PipeUpForwardInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "PipeUpLeftInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "PipeUpLeftInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "Pipe2LayerVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "Pipe2UpBackwardInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "Pipe2UpForwardInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "Pipe2UpLeftInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "Pipe2UpLeftInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "PipeDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "PipeForwardInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "PipeLeftInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "PipeLeftInternalVariantMirrored",
+          "configurable": false
+        },
+        {
+          "id": "PipeLift",
+          "configurable": false
+        },
+        {
+          "id": "PipeLiftInverter",
+          "configurable": false
+        },
+        {
+          "id": "PipeUp",
+          "configurable": false
+        },
+        {
+          "id": "PipeJunctionInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "PipeCrossInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "PipeGateDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "PipeGateDefaultInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "PipeGateDefaultInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "PumpDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "PumpDefaultInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "RotatorHalfVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "RotatorHalfInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "RotatorOneQuadCCWVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "RotatorOneQuadCCWInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "RotatorOneQuadVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "RotatorOneQuadInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "SandboxFluidProducerDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "SandboxFluidProducerDefaultInternalVariant",
+          "configurable": true
+        }
+      ]
+    },
+    {
+      "group": "SandboxItemProducerDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "SandboxItemProducerDefaultInternalVariant",
+          "configurable": true
+        }
+      ]
+    },
+    {
+      "group": "Splitter1To2Variant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "Splitter1To2LInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "Splitter1To2LInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "Splitter1To3Variant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "Splitter1To3InternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "SplitterTShapeVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "SplitterTShapeInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "StackerDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "StackerDefaultInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "StackerDefaultInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "StackerStraightVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "StackerStraightInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "TrashDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "TrashDefaultInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "VirtualAnalyzerDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "VirtualAnalyzerDefaultInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "VirtualAnalyzerDefaultInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "VirtualHalfCutterDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "VirtualHalfCutterDefaultInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "VirtualPainterDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "VirtualPainterDefaultInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "VirtualPainterDefaultInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "VirtualPinPusherDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "VirtualPinPusherDefaultInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "VirtualRotatorDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "VirtualRotatorDefaultInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "VirtualRotatorCCWVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "VirtualRotatorCCWInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "VirtualStackerDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "VirtualStackerDefaultInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "VirtualStackerDefaultInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "VirtualUnstackerDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "VirtualUnstackerDefaultInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "VirtualUnstackerDefaultInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "VirtualCrystalGeneratorDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "VirtualCrystalGeneratorDefaultInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "VirtualCrystalGeneratorDefaultInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "VirtualHalvesSwapperDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "VirtualHalvesSwapperDefaultInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "WireBridgeVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "WireDefaultBridgeInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "WireDefaultVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "WireDefaultForwardInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "WireDefaultLeftInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "WireDefaultLeftInternalVariantMirrored",
+          "configurable": false
+        },
+        {
+          "id": "WireDefaultJunctionInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "WireDefaultCrossInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "WireDefault1UpBackwardInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "WireDefault1UpForwardInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "WireDefault1UpLeftInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "WireDefault1UpLeftInternalVariantMirrored",
+          "configurable": false
+        },
+        {
+          "id": "WireDefault2UpBackwardInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "WireDefault2UpForwardInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "WireDefault2UpLeftInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "WireDefault2UpLeftInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "WireGlobalTransmitterReceiverVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "WireGlobalTransmitterReceiverInternalVariant",
+          "configurable": true
+        }
+      ]
+    },
+    {
+      "group": "ControlledSignalTransmitterVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "ControlledSignalTransmitterInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "ControlledSignalTransmitterInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "WireTransmitterReceiverVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "WireTransmitterReceiverInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "WireTransmitterSenderVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "WireTransmitterSenderInternalVariant",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "SplitterOverflowVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "SplitterOverflowLInternalVariant",
+          "configurable": false
+        },
+        {
+          "id": "SplitterOverflowLInternalVariantMirrored",
+          "configurable": false
+        }
+      ]
+    },
+    {
+      "group": "ControlledSignalReceiverVariant",
+      "player_buildable": true,
+      "definitions": [
+        {
+          "id": "ControlledSignalReceiverInternalVariant",
+          "configurable": true
+        },
+        {
+          "id": "ControlledSignalReceiverInternalVariantMirrored",
+          "configurable": true
+        }
+      ]
+    }
+  ],
+  "session": {
+    "counts": {
+      "buildings": 0,
+      "islands": 1,
+      "stored_shape_kinds": 0
+    },
+    "max_building_layer": 2,
+    "islands": [
+      {
+        "id": "1",
+        "definition": "Layout_HUB",
+        "chunk_x": -1,
+        "chunk_y": 0,
+        "chunk_z": 0,
+        "rotation": 0,
+        "buildings": 0
+      }
+    ]
+  }
+}
