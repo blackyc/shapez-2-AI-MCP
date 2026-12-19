@@ -3,7 +3,9 @@
 import io
 import json
 import os
+import shutil
 import sys
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -72,9 +74,16 @@ class McpServerTests(unittest.TestCase):
         STATE.health = {"ok": True, "mod": "Shapez2AIBridge", "version": "1.0.0", "pump_attached": True}
         self._old_url = mcp_server.BRIDGE_URL
         mcp_server.BRIDGE_URL = f"http://127.0.0.1:{self.port}"
+        self._old_designs_dir = mcp_server.DESIGNS_DIR
+        self._tmp_designs = tempfile.mkdtemp(prefix="shapez_test_designs_")
+        mcp_server.DESIGNS_DIR = self._tmp_designs
+        mcp_server.clear_caches()
 
     def tearDown(self):
         mcp_server.BRIDGE_URL = self._old_url
+        mcp_server.DESIGNS_DIR = self._old_designs_dir
+        mcp_server.clear_caches()
+        shutil.rmtree(self._tmp_designs, ignore_errors=True)
 
     # ---- protocol ---------------------------------------------------------
 
@@ -107,6 +116,10 @@ class McpServerTests(unittest.TestCase):
             "get_shape_legend",
             "get_resources",
             "get_island_catalog",
+            "get_island_info",
+            "get_hub_slots",
+            "get_extraction_spots",
+            "save_game",
             "get_island_tiles",
             "place_islands",
             "delete_islands",
@@ -118,6 +131,13 @@ class McpServerTests(unittest.TestCase):
             "undo",
             "redo",
             "capture_screenshot",
+            "render_map",
+            "check_connections",
+            "trace_flow",
+            "list_designs",
+            "get_design",
+            "export_design",
+            "place_design",
         }
         self.assertEqual(set(tools), expected)
         for tool in tools.values():
@@ -237,6 +257,14 @@ class McpServerTests(unittest.TestCase):
         self.assertEqual(STATE.calls[-1]["body"], {"action": "shape_legend", "params": {}})
         mcp_server.call_tool("get_island_catalog", {})
         self.assertEqual(STATE.calls[-1]["body"], {"action": "island_catalog", "params": {}})
+        mcp_server.call_tool("get_island_info", {"definition": "Foundation_2x2"})
+        self.assertEqual(STATE.calls[-1]["body"], {"action": "island_info", "params": {"definition": "Foundation_2x2"}})
+        mcp_server.call_tool("get_hub_slots", {})
+        self.assertEqual(STATE.calls[-1]["body"], {"action": "hub_slots", "params": {}})
+        mcp_server.call_tool("save_game", {})
+        self.assertEqual(STATE.calls[-1]["body"], {"action": "save_game", "params": {}})
+        mcp_server.call_tool("get_extraction_spots", {"island_id": "4"})
+        self.assertEqual(STATE.calls[-1]["body"], {"action": "extraction_spots", "params": {"island_id": "4"}})
 
     def test_get_resources_forwards_scan_args(self):
         mcp_server.call_tool("get_resources", {"x": 3, "y": -2, "radius_superchunks": 2, "limit": 50})
@@ -326,6 +354,236 @@ class McpServerTests(unittest.TestCase):
         body = STATE.calls[-1]["body"]
         self.assertEqual(body["action"], "client_heartbeat")
         self.assertEqual(body["params"]["client"], mcp_server.CLIENT_LABEL)
+
+    # ---- text world view tools -------------------------------------------
+
+    BELT_INFO = {
+        "id": "BeltDefaultVariant",
+        "tiles": [{"x": 0, "y": 0, "z": 0}],
+        "connectors": [
+            {"x": 0, "y": 0, "z": 0, "direction": "W", "kind": "item_in", "io_type": "BeltItemInput"},
+            {"x": 0, "y": 0, "z": 0, "direction": "E", "kind": "item_out", "io_type": "BeltItemOutput"},
+        ],
+    }
+
+    def _set_world(self, buildings, terrain_rows=("######",) * 4, islands=None, x0=0, y0=0):
+        width = len(terrain_rows[0])
+        height = len(terrain_rows)
+        if islands is None:
+            islands = [{"id": "isl1", "bounds": {
+                "min_tile_x": x0, "min_tile_y": y0,
+                "max_tile_x": x0 + width - 1, "max_tile_y": y0 + height - 1}}]
+        STATE.overrides["state"] = {"ok": True, "result": {
+            "in_game": True, "game_version": "1.3.0", "islands": islands, "buildings": buildings}}
+        STATE.overrides["island_tiles"] = {"ok": True, "result": {"layers": [{
+            "layer": 0, "x0": x0, "y0": y0, "width": width, "height": height, "rows": list(terrain_rows)}]}}
+        STATE.overrides["building_info"] = {"ok": True, "result": self.BELT_INFO}
+
+    @staticmethod
+    def _payload(result):
+        return json.loads(result["content"][0]["text"])
+
+    def test_render_map_composes_terrain_and_glyphs(self):
+        buildings = [{"id": "b1", "definition": "BeltDefaultVariant", "x": 1, "y": 0, "z": 0, "rotation": 0}]
+        self._set_world(buildings, terrain_rows=("###", "#n."))
+        result = mcp_server.call_tool("render_map", {"island_id": "isl1"})
+        self.assertFalse(result["isError"], result)
+        payload = self._payload(result)
+        self.assertEqual((payload["x0"], payload["y0"], payload["width"], payload["height"]), (0, 0, 3, 2))
+        glyph = next(g for g, d in payload["legend"].items() if d == "BeltDefaultVariant")
+        self.assertEqual(payload["rows"], ["#" + glyph + "#", "#n."])
+        self.assertEqual(payload["z"], 0)
+        self.assertEqual([b["id"] for b in payload["buildings"]], ["b1"])
+        self.assertEqual(payload["islands"], ["isl1"])
+
+    def test_render_map_validation_errors(self):
+        self._set_world([], terrain_rows=("######", "######"))
+        r1 = mcp_server.call_tool("render_map", {"island_id": "isl1", "max_cells": 4})
+        self.assertTrue(r1["isError"])
+        self.assertEqual(self._payload(r1)["error"]["code"], "INVALID_ARGS")
+        r2 = mcp_server.call_tool("render_map", {"island_id": "nope"})
+        self.assertEqual(self._payload(r2)["error"]["code"], "NOT_FOUND")
+        r3 = mcp_server.call_tool("render_map", {})
+        self.assertEqual(self._payload(r3)["error"]["code"], "INVALID_ARGS")
+
+    def test_render_map_bbox_crop(self):
+        buildings = [{"id": "b1", "definition": "BeltDefaultVariant", "x": 2, "y": 1, "z": 0, "rotation": 0}]
+        self._set_world(buildings, terrain_rows=("######",) * 4)
+        result = mcp_server.call_tool("render_map", {"x0": 1, "y0": 1, "x1": 3, "y1": 1})
+        payload = self._payload(result)
+        self.assertEqual((payload["width"], payload["height"]), (3, 1))
+        glyph = next(g for g, d in payload["legend"].items() if d == "BeltDefaultVariant")
+        self.assertEqual(payload["rows"], ["#" + glyph + "#"])
+
+    def test_check_connections_reports_scope_in_bbox(self):
+        buildings = [
+            {"id": "b1", "definition": "BeltDefaultVariant", "x": 0, "y": 0, "z": 0, "rotation": 0},
+            {"id": "b2", "definition": "BeltDefaultVariant", "x": 1, "y": 0, "z": 0, "rotation": 0},
+            {"id": "b9", "definition": "BeltDefaultVariant", "x": 5, "y": 5, "z": 0, "rotation": 0},
+        ]
+        self._set_world(buildings)
+        result = mcp_server.call_tool("check_connections", {"x0": 0, "y0": 0, "x1": 1, "y1": 0})
+        self.assertFalse(result["isError"], result)
+        payload = self._payload(result)
+        self.assertEqual(payload["scope_building_count"], 2)
+        self.assertEqual(payload["connector_count"], 4)
+        self.assertEqual(payload["connection_count"], 1)
+        conn = payload["connections"][0]
+        self.assertEqual((conn["from"]["id"], conn["to"]["id"]), ("b1", "b2"))
+        self.assertNotIn("external", conn)
+        self.assertEqual(payload["unmatched_count"], 2)
+        self.assertEqual({u["id"] for u in payload["unmatched"]}, {"b1", "b2"})
+        self.assertIn("b1", payload["nodes"])
+        self.assertNotIn("b9", payload["nodes"])
+
+    def test_check_connections_island_scope_marks_external(self):
+        buildings = [
+            {"id": "b1", "definition": "BeltDefaultVariant", "x": 0, "y": 0, "z": 0, "rotation": 0, "island": "isl1"},
+            {"id": "b2", "definition": "BeltDefaultVariant", "x": 1, "y": 0, "z": 0, "rotation": 0, "island": "isl2"},
+        ]
+        self._set_world(buildings)
+        result = mcp_server.call_tool("check_connections", {"island_id": "isl1"})
+        payload = self._payload(result)
+        self.assertEqual(payload["scope_building_count"], 1)
+        self.assertEqual(payload["connection_count"], 1)
+        self.assertTrue(payload["connections"][0].get("external"))
+        self.assertEqual(payload["unmatched_count"], 1)
+        self.assertEqual(payload["unmatched"][0]["id"], "b1")
+        self.assertIn("b2", payload["nodes"])
+
+    def test_trace_flow_walks_belt_chain(self):
+        buildings = [
+            {"id": "b1", "definition": "BeltDefaultVariant", "x": 0, "y": 0, "z": 0, "rotation": 0},
+            {"id": "b2", "definition": "BeltDefaultVariant", "x": 1, "y": 0, "z": 0, "rotation": 0},
+        ]
+        self._set_world(buildings)
+        STATE.overrides["inspect_tile"] = {"ok": True, "result": {"x": 0, "y": 0, "z": 0, "building": buildings[0]}}
+        result = mcp_server.call_tool("trace_flow", {"x": 0, "y": 0})
+        self.assertFalse(result["isError"], result)
+        payload = self._payload(result)
+        self.assertEqual(payload["start"]["id"], "b1")
+        self.assertEqual(payload["paths"][0]["nodes"], ["b1", "b2"])
+        self.assertEqual(payload["paths"][0]["end"]["reason"], "empty_tile")
+        self.assertEqual(payload["paths"][0]["end"]["target"], [2, 0, 0])
+
+    def test_trace_flow_no_building_at_tile(self):
+        self._set_world([])
+        STATE.overrides["inspect_tile"] = {"ok": True, "result": {"x": 0, "y": 0, "z": 0}}
+        result = mcp_server.call_tool("trace_flow", {"x": 0, "y": 0})
+        self.assertTrue(result["isError"])
+        self.assertEqual(self._payload(result)["error"]["code"], "NOT_FOUND")
+
+    # ---- design library tools --------------------------------------------
+
+    PAIR_LAYOUT = {
+        "layout_version": "1.0",
+        "size": {"width": 2, "height": 1},
+        "buildings": [
+            {"x": 0, "y": 0, "z": 0, "rotation": 0, "definition": "BeltDefaultVariant"},
+            {"x": 1, "y": 0, "z": 0, "rotation": 0, "definition": "BeltDefaultVariant"},
+        ],
+    }
+
+    def _write_pair(self, design_id="pair"):
+        mcp_server.designs.write_design(mcp_server.DESIGNS_DIR, design_id, {"title": "pair", "category": "routing", "tags": ["t"]}, self.PAIR_LAYOUT)
+
+    def test_list_and_get_design_tools(self):
+        self._write_pair()
+        result = mcp_server.call_tool("list_designs", {})
+        payload = self._payload(result)
+        self.assertEqual(payload["count"], 1)
+        self.assertEqual(payload["designs"][0]["id"], "pair")
+        self.assertEqual(payload["designs"][0]["issues"], [])
+        got = self._payload(mcp_server.call_tool("get_design", {"id": "pair"}))
+        self.assertTrue(got["valid"])
+        self.assertEqual(got["issues"], [])
+        self.assertEqual(got["render"]["rows"], [next(k for k, v in got["render"]["legend"].items() if v == "BeltDefaultVariant") * 2])
+        plain = self._payload(mcp_server.call_tool("get_design", {"id": "pair", "render": False}))
+        self.assertNotIn("render", plain)
+        missing = mcp_server.call_tool("get_design", {"id": "missing"})
+        self.assertTrue(missing["isError"])
+        self.assertEqual(self._payload(missing)["error"]["code"], "NOT_FOUND")
+        bad = mcp_server.call_tool("get_design", {"id": "../escape"})
+        self.assertEqual(self._payload(bad)["error"]["code"], "INVALID_ARGS")
+
+    def test_get_design_reports_invalid_layout(self):
+        os.makedirs(os.path.join(mcp_server.DESIGNS_DIR, "broken"))
+        with open(os.path.join(mcp_server.DESIGNS_DIR, "broken", "layout.json"), "w", encoding="utf-8") as fh:
+            json.dump({"layout_version": "1.0", "size": {"width": 2, "height": 1}, "buildings": [{"x": 0, "y": 0, "definition": "X", "rotation": 5}]}, fh)
+        got = self._payload(mcp_server.call_tool("get_design", {"id": "broken"}))
+        self.assertFalse(got["valid"])
+        self.assertIn("rotation", "; ".join(got["issues"]))
+
+    def test_export_design_writes_normalized_layout(self):
+        buildings = [
+            {"id": "b1", "definition": "BeltDefaultVariant", "x": 10, "y": 20, "z": 0, "rotation": 0, "island": "isl1"},
+            {"id": "b2", "definition": "BeltDefaultVariant", "x": 11, "y": 20, "z": 0, "rotation": 1, "island": "isl1"},
+        ]
+        self._set_world(buildings)
+        result = mcp_server.call_tool("export_design", {"id": "my-line", "island_id": "isl1", "tags": ["x"]})
+        self.assertFalse(result["isError"], result)
+        payload = self._payload(result)
+        self.assertEqual(payload["building_count"], 2)
+        self.assertEqual(payload["anchor_world"], {"x": 10, "y": 20, "z": 0})
+        loaded = mcp_server.designs.load_design(mcp_server.DESIGNS_DIR, "my-line")
+        self.assertEqual(loaded["layout"]["buildings"], [
+            {"x": 0, "y": 0, "z": 0, "rotation": 0, "definition": "BeltDefaultVariant"},
+            {"x": 1, "y": 0, "z": 0, "rotation": 1, "definition": "BeltDefaultVariant"},
+        ])
+        self.assertEqual(loaded["meta"]["source"]["origin"], "exported_from_live")
+        again = mcp_server.call_tool("export_design", {"id": "my-line", "island_id": "isl1"})
+        self.assertTrue(again["isError"])
+        self.assertEqual(self._payload(again)["error"]["code"], "EXISTS")
+
+    def test_export_design_requires_area_and_buildings(self):
+        self._set_world([])
+        r1 = mcp_server.call_tool("export_design", {"id": "x"})
+        self.assertEqual(self._payload(r1)["error"]["code"], "INVALID_ARGS")
+        r2 = mcp_server.call_tool("export_design", {"id": "x", "island_id": "isl1"})
+        self.assertEqual(self._payload(r2)["error"]["code"], "NOT_FOUND")
+
+    def test_place_design_dry_run_apply_and_conflict(self):
+        self._write_pair()
+        self._set_world([])
+        dry = mcp_server.call_tool("place_design", {"id": "pair", "x": 0, "y": 0})
+        self.assertFalse(dry["isError"], dry)
+        payload = self._payload(dry)
+        self.assertTrue(payload["dry_run"])
+        self.assertTrue(payload["placement_ok"])
+        self.assertEqual(payload["entity_count"], 2)
+        self.assertEqual([(e["x"], e["y"], e["rotation"]) for e in payload["entities"]], [(0, 0, 0), (1, 0, 0)])
+        self.assertEqual([c for c in STATE.calls if c["body"]["action"] == "place_buildings"], [])
+        applied = mcp_server.call_tool("place_design", {"id": "pair", "x": 0, "y": 0, "dry_run": False})
+        self.assertFalse(applied["isError"], applied)
+        applied_payload = self._payload(applied)
+        self.assertFalse(applied_payload["dry_run"])
+        placed = [c for c in STATE.calls if c["body"]["action"] == "place_buildings"]
+        self.assertEqual(len(placed), 1)
+        self.assertEqual(len(placed[0]["body"]["params"]["items"]), 2)
+        self.assertEqual(placed[0]["body"]["params"]["force"], True)
+        STATE.overrides["island_tiles"] = {"ok": True, "result": {"layers": [{
+            "layer": 0, "x0": 0, "y0": 0, "width": 6, "height": 4, "rows": ["..####"] + ["######"] * 3}]}}
+        blocked = mcp_server.call_tool("place_design", {"id": "pair", "x": 0, "y": 0, "dry_run": False})
+        self.assertTrue(blocked["isError"])
+        blocked_payload = self._payload(blocked)
+        self.assertEqual(blocked_payload["error"]["code"], "CONFLICT")
+        self.assertEqual(blocked_payload["conflict_count"], 2)
+        self.assertEqual(blocked_payload["conflicts"][0]["reason"], "not_buildable")
+        self.assertEqual(len([c for c in STATE.calls if c["body"]["action"] == "place_buildings"]), 1)
+
+    def test_place_design_rotation_and_missing_design(self):
+        self._write_pair()
+        self._set_world([])
+        dry = self._payload(mcp_server.call_tool("place_design", {"id": "pair", "x": 2, "y": 1, "rotation": 1}))
+        self.assertTrue(dry["placement_ok"])
+        self.assertEqual([(e["x"], e["y"], e["rotation"]) for e in dry["entities"]], [(2, 1, 1), (2, 2, 1)])
+        missing = mcp_server.call_tool("place_design", {"id": "nope", "x": 0, "y": 0})
+        self.assertTrue(missing["isError"])
+        self.assertEqual(self._payload(missing)["error"]["code"], "NOT_FOUND")
+        bad_rot = mcp_server.call_tool("place_design", {"id": "pair", "x": 0, "y": 0, "rotation": 9})
+        self.assertEqual(self._payload(bad_rot)["error"]["code"], "INVALID_ARGS")
+        unknown = mcp_server.call_tool("place_design", {"id": "pair", "x": 0, "y": 0, "bogus": 1})
+        self.assertEqual(self._payload(unknown)["error"]["code"], "INVALID_ARGS")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,36 @@
+{
+  "layout_version": "1.0",
+  "id": "straight-belt-3",
+  "category": "routing",
+  "size": {
+    "width": 3,
+    "height": 1
+  },
+  "buildings": [
+    {
+      "x": 0,
+      "y": 0,
+      "z": 0,
+      "rotation": 0,
+      "definition": "BeltDefaultForwardInternalVariant"
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 0,
+      "rotation": 0,
+      "definition": "BeltDefaultForwardInternalVariant"
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 0,
+      "rotation": 0,
+      "definition": "BeltDefaultForwardInternalVariant"
+    }
+  ],
+  "source": {
+    "origin": "hand_authored",
+    "verified_in_game": false
+  }
+}

@@ -11,7 +11,7 @@
 MCP Client (WorkBuddy / Cursor / Claude ...)
         │  stdio JSON-RPC (MCP) + 每 4s 一次 client_heartbeat
         ▼
-mcp_server.py                         ← 22 个 MCP 工具，纯标准库
+mcp_server.py                         ← 33 个 MCP 工具（含文本视图/设计库，少截图），纯标准库
         │  HTTP POST http://127.0.0.1:8765/api/rpc
         ▼
 Shapez2AIBridge (游戏内 mod 0.0.2)     ← 仅监听 127.0.0.1
@@ -42,12 +42,15 @@ Shapez2AIBridge (游戏内 mod 0.0.2)     ← 仅监听 127.0.0.1
 | 路径 | 说明 |
 | --- | --- |
 | `mcp_server.py` | MCP stdio 服务器（零第三方依赖，Python ≥ 3.8） |
+| `world_view.py` | 文本世界模型（零依赖）：旋转/连接口几何、连接审计、流路追踪、ASCII 地图渲染、放置冲突检查 |
+| `designs.py` | 本地设计库（零依赖）：`knowledge/designs/<id>/` 的 layout 校验/旋转/ASCII 渲染/读写/列举 |
 | `mod/Shapez2AIBridge/` | C# 桥接 mod 源码（`AIBridgeMod` / `BridgePump` / `BridgeHttpServer` / `BridgeState` / `AIBridgeHud` / `GameBridge`）与 `manifest.json` |
 | `install_mod.ps1` / `install_mod.bat` | 构建（`-Build` 或 DLL 缺失时）并安装 mod 到 `%USERPROFILE%\AppData\LocalLow\Tobspr Games\shapez 2\mods\Shapez2AIBridge`；游戏运行中会拒绝覆盖并提示先关闭 |
 | `mcp_config.example.json` | MCP 客户端配置示例 |
-| `knowledge/` | **二代专用**知识库：`catalog/buildings.json|md|index.json`（实机导出，见 `knowledge/README.md`） |
+| `knowledge/` | **二代专用**知识库：`catalog/buildings.json|md|index.json`（实机导出）+ `designs/<id>/{design.json,layout.json}`（可复用设计，见 `knowledge/README.md`） |
 | `tools/export_catalog.py` | 从实机桥接导出建筑目录快照到 `knowledge/catalog/`（含 sha256 索引） |
-| `tests/` | 31 个单测：MCP 协议/工具映射/心跳（18+4）、本地形状解析（9）、目录导出（4），全部假桥，不依赖游戏 |
+| `tools/validate_designs.py` | 校验 `knowledge/designs/` 下全部设计（`--root` 可改目录），退出码 1 表示有无效设计 |
+| `tests/` | 74 个单测：MCP 协议/工具映射/心跳/文本工具/设计工具（假桥）、文本世界模型（18）、设计库（11）、本地形状解析（9）、目录导出（4），不依赖游戏 |
 
 ## 快速开始
 
@@ -58,7 +61,9 @@ Shapez2AIBridge (游戏内 mod 0.0.2)     ← 仅监听 127.0.0.1
 
 环境变量：`SHAPEZ2_BRIDGE_URL`（默认 `http://127.0.0.1:8765`）、`SHAPEZ2_AI_TIMEOUT`（秒，默认 15）、`SHAPEZ2_AI_CLIENT`（HUD 显示的客户端名，默认 `MCP Client`）；mod 端口可用 `SHAPEZ2_AI_PORT` 或 DLL 同目录 `bridge_config.json`（`{"port": 8765}`）覆盖。
 
-## MCP 工具（22 个）
+## MCP 工具（33 个）
+
+**少截图优先**：先用 `render_map`（ASCII 地图）/ `get_island_tiles` / `check_connections` / `trace_flow` 看状态，`capture_screenshot` 只在需要确认纯视觉疑点时使用。
 
 | 工具 | 作用 | 主要参数 |
 | --- | --- | --- |
@@ -83,7 +88,14 @@ Shapez2AIBridge (游戏内 mod 0.0.2)     ← 仅监听 127.0.0.1
 | `set_camera` | 移动/缩放/旋转镜头（`x`+`y` 为全局瓦片坐标、`zoom` 10..4000、`rotation`、`building_layer`、`island_layer`）；只改视角，暂停时也可用 | `x y zoom rotation building_layer island_layer` |
 | `undo` | 撤销上一步建筑操作（与游戏 Ctrl+Z 同一撤销栈，下一 tick 生效）；暂停时返回 `AI_PAUSED` | — |
 | `redo` | 重做上一步已撤销操作（同一重做栈，下一 tick 生效）；暂停时返回 `AI_PAUSED` | — |
-| `capture_screenshot` | 截取当前画面（含 HUD）为 PNG，返回路径 | `path` |
+| `capture_screenshot` | 截取当前画面（含 HUD）为 PNG，返回路径（**最后手段**，优先文本工具） | `path` |
+| `render_map` | **本地编排**：区域的 ASCII 文本视图（岛屿地形 `#`/`n`/`.`/空格 + 每建筑定义一个字形 + 图例 + 建筑列表含旋转），替代截图 | `island_id` 或 `x0 y0 x1 y1`，`z`(0) `max_cells`(20000) |
+| `check_connections` | **本地编排**：范围内建筑连接口审计（匹配的连接 + 未匹配连接口及原因 `empty_tile` / `no_facing_connector` / `medium_mismatch` / `flow_conflict` …） | `island_id` 或 `x0 y0 x1 y1`，`z` |
+| `trace_flow` | **本地编排**：从 (x,y,z) 建筑出发沿 输出→输入 连接追踪流路，报告每条路径终点（`empty_tile` / `terminal_no_output` / `loop` / `max_steps`） | `x y z max_steps`(200) |
+| `list_designs` | **本地工具**：列出 `knowledge/designs/` 设计（可按分类/文本/tag 过滤） | `category query tag` |
+| `get_design` | **本地工具**：读取单个设计（meta、layout、校验问题、默认附 ASCII 预览） | `id render`(true) |
+| `export_design` | **本地编排**：把实时区域内建筑导出为设计（坐标为最小角归零；`anchor_world` 记原始位置） | `id island_id` 或 `x0 y0 x1 y1`，`title category description tags z overwrite` |
+| `place_design` | **本地编排**：按锚点+旋转放置设计；先预检（地形/占用/可建/层）再调 `place_buildings`；`dry_run` 默认 true 只报告，有冲突时 `dry_run=false` 返回 `CONFLICT` 且不放置任何建筑 | `id x y z rotation dry_run force` |
 
 约定：
 - 坐标：全局瓦片坐标 `(x, y, z)`，`z` 为建筑层（0 起）；1 区块 = 20×20 瓦片。
@@ -103,7 +115,7 @@ Shapez2AIBridge (游戏内 mod 0.0.2)     ← 仅监听 127.0.0.1
 curl.exe -s http://127.0.0.1:8765/api/rpc -H "Content-Type: application/json" -d "{\"action\":\"hud_status\",\"params\":{}}"
 ```
 
-错误码：`BRIDGE_DOWN`(MCP 侧) `TIMEOUT` `GAME_NOT_READY` `NO_SESSION` `AI_PAUSED` `UNKNOWN_ACTION` `MISSING_PARAM` `NOT_FOUND` `INTERNAL`。
+错误码：`BRIDGE_DOWN`(MCP 侧) `TIMEOUT` `GAME_NOT_READY` `NO_SESSION` `AI_PAUSED` `UNKNOWN_ACTION` `MISSING_PARAM` `NOT_FOUND` `INTERNAL`；MCP 侧文本/设计工具另有 `INVALID_ARGS` `INVALID_DESIGN` `CONFLICT` `EXISTS` `BAD_DESIGN`。
 
 ## 从源码构建
 
@@ -119,7 +131,8 @@ dotnet build -c Release            # 默认引用 E:\shapez 2\shapez 2_Data\Mana
 ## 测试与实机验证
 
 ```powershell
-python -m unittest discover -s tests -t .      # 31 tests OK
+python -m unittest discover -s tests -t .      # 74 tests OK
+python tools\validate_designs.py              # 校验 knowledge/designs/
 ```
 
 实机（2026-12-19，shapez 2 `1.3.0-rc1`，mod `0.0.2` 复验）：
@@ -142,8 +155,9 @@ python -m unittest discover -s tests -t .      # 31 tests OK
 
 - `place_islands` / `delete_islands` 的 `force` 回退路径通过 `skipChecks_INTERNAL` 绕过解锁/区块货币检查，仍要求 footprint 不与其他岛屿重叠且地图可创建。
 - HUD 的拖动与折叠为指针交互，逻辑已实现但未做自动化点击测试（位置/折叠已用 `PlayerPrefs` 持久化）；窗口分辨率变化时按 `height/1080` 缩放并自动夹回屏幕内。
-- 未实现：蓝图导入导出、存档读写；`undo`/`redo` 对 `force` 回退路径的岛屿放置不入撤销栈（正常路径入栈）。`undo`/`redo` 为调度式（下一 tick 生效），返回的 `can_undo/can_redo` 是调度前的栈状态；`set_camera` 以整瓦片坐标定位（世界坐标由 `GlobalTileCoordinate.ToCenter_W()` 换算）。
+- 未实现：原生蓝图字符串导入导出、存档读写（设计库为 JSON 布局，见 `knowledge/designs/`）；`undo`/`redo` 对 `force` 回退路径的岛屿放置不入撤销栈（正常路径入栈）。`undo`/`redo` 为调度式（下一 tick 生效），返回的 `can_undo/can_redo` 是调度前的栈状态；`set_camera` 以整瓦片坐标定位（世界坐标由 `GlobalTileCoordinate.ToCenter_W()` 换算）。
 - mod 通过反射读游戏私有字段，游戏大版本更新后字段名可能变化；`GameVersionSupportRange` 限定 `>=1.3.0`。
 - 只监听 `127.0.0.1`、无鉴权（本机任意进程可调用，等同本地作弊工具）；`DisablesAchievements=true`。
 - `place_buildings` 逐项执行，建筑配置使用 `definition.CreateConfiguration()` 默认值。
-- 二代知识库目前只有 `catalog/`（实机导出）；`designs/`、`blueprints/` 留待后续按 `knowledge/README.md` 约定沉淀，严禁引用一代资产。
+- 二代知识库目前有 `catalog/`（实机导出）与 `designs/`（`straight-belt-3` 示例，`verified_in_game:false` 未经实机确认）；`blueprints/` 留待后续按 `knowledge/README.md` 约定沉淀，严禁引用一代资产。
+- 新增的 7 个文本/设计工具全部在 MCP 侧编排（复用既有 HTTP RPC），mod 与 HTTP RPC 列表未变；多格建筑的本地 offset 旋转假设“绕原点顺时针旋转、以锚点瓦片为轴”，游戏未运行时无法实机复核。

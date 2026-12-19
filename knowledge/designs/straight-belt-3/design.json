@@ -1,0 +1,23 @@
+{
+  "id": "straight-belt-3",
+  "title": "3-tile straight belt line",
+  "category": "routing",
+  "description": "Three default forward belts pointing East (rotation 0). Anchor at the west end of a buildable row.",
+  "tags": [
+    "belt",
+    "routing",
+    "straight",
+    "starter"
+  ],
+  "created_at": "2026-12-19T00:00:00Z",
+  "layout_version": "1.0",
+  "building_count": 3,
+  "size": {
+    "width": 3,
+    "height": 1
+  },
+  "source": {
+    "origin": "hand_authored",
+    "verified_in_game": false
+  }
+}

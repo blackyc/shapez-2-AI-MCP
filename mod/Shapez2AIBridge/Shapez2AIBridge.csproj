@@ -34,6 +34,7 @@
     <Reference Include="Game.Core.Map.Model"><HintPath>$(GameManagedDir)\Game.Core.Map.Model.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Game.Core.Map.Layout.Model"><HintPath>$(GameManagedDir)\Game.Core.Map.Layout.Model.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Game.Core.Map.Simulation"><HintPath>$(GameManagedDir)\Game.Core.Map.Simulation.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Game.Core.Simulation"><HintPath>$(GameManagedDir)\Game.Core.Simulation.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Game.Content.Features"><HintPath>$(GameManagedDir)\Game.Content.Features.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Game.Content"><HintPath>$(GameManagedDir)\Game.Content.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Game.Orchestration"><HintPath>$(GameManagedDir)\Game.Orchestration.dll</HintPath><Private>false</Private></Reference>

@@ -24,6 +24,9 @@ import urllib.error
 import urllib.request
 from typing import Any, Dict, List, Optional
 
+import designs
+import world_view
+
 SERVER_NAME = "shapez2-ai"
 SERVER_VERSION = "0.0.2"
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
@@ -220,6 +223,42 @@ TOOLS: List[Dict[str, Any]] = [
         {},
     ),
     _tool(
+        "get_island_info",
+        "Describe one island (platform) definition: footprint chunks, chunk cost, island-group, its chunk-edge connectors "
+        "(chunk_x, chunk_y, side E/S/W/N, kind belt_in / belt_out / pipe_in / pipe_out - these link neighbouring islands) "
+        "and placement connectors (e.g. the Shape Miner / Fluid Miner output side). Use it to plan which platform edges "
+        "face each other and how items flow between adjacent islands.",
+        {
+            "definition": {"type": "string", "description": "Island definition id from get_island_catalog."},
+        },
+        ["definition"],
+    ),
+    _tool(
+        "get_hub_slots",
+        "List the Hub's active input slots: global tile coordinates (x, y, z), rotation (0..3) and the item flow direction "
+        "at that slot. Place a `BeltPortSenderVariant` building on a slot tile with exactly that rotation; a conveyor belt "
+        "must feed the port from the opposite side of `flow` (e.g. slot at (-20,10) rotation 0 flow East: belt runs east "
+        "into the port). Use this to know where finished shapes enter the Hub.",
+        {},
+    ),
+    _tool(
+        "get_extraction_spots",
+        "List the extraction spots of Shape Miner islands placed on shape resource patches: for every ShapeMiner island "
+        "(optionally filtered by island_id) returns active_tiles (tiles where an Extractor building actually produces - the "
+        "unlocked patch group) and inactive_tiles (extractable tiles that stay dormant until a Layout_ShapeMinerExtension "
+        "island is chained onto the miner). Put ExtractorDefaultVariant buildings on active_tiles only.",
+        {
+            "island_id": {"type": "string", "description": "Optional ShapeMiner island id."},
+        },
+    ),
+    _tool(
+        "save_game",
+        "Ask the game to write the current savegame to disk now (same as the game's own save). The game also autosaves "
+        "periodically, but calling this after finishing a batch of island/building changes makes the progress durable "
+        "across restarts. Returns saved=true when the game accepted the save. Rejected with AI_PAUSED while paused.",
+        {},
+    ),
+    _tool(
         "get_island_tiles",
         "Return the buildable-tile map of one island as ASCII rows per building layer. Legend: '#' buildable and empty, "
         "'n' buildable tile flagged as notch (most buildings cannot be placed there), 'B' occupied by a building, "
@@ -366,11 +405,108 @@ TOOLS: List[Dict[str, Any]] = [
     ),
     _tool(
         "capture_screenshot",
-        "Capture the current game screen (including the in-game Shapez AI HUD) to a PNG file on the game machine. "
-        "Returns the absolute file path; the file is written at the end of the current frame, so allow a moment before reading it.",
+        "Capture the current game screen to a PNG file on the game machine (LAST RESORT: prefer the text tools render_map, check_connections, "
+        "trace_flow, get_island_tiles and get_game_state - screenshots are hard to read and should only confirm a visual suspicion). "
+        "Returns the absolute file path; the file is written at the end of the current frame.",
         {
             "path": {"type": "string", "description": "Optional absolute PNG path. Defaults to <game persistent data>/shapez2ai_screenshot.png."},
         },
+    ),
+    _tool(
+        "render_map",
+        "TEXT view of an area (replaces screenshots): ASCII rows built from island terrain ('#' buildable empty, 'n' notch, '.' valid not "
+        "buildable, ' ' outside island) plus one glyph per building definition, with legend, building list (with rotation) and warnings. "
+        "Scope = island_id (its bounds) or crop x0,y0,x1,y1; z = building layer (default 0). Columns grow +x (East), rows grow +y (South); "
+        "the response echoes x0,y0,width,height in global tile coordinates.",
+        {
+            "island_id": {"type": "string", "description": "Island id to render (uses its bounds)."},
+            "x0": {"type": "integer", "description": "Crop min x (global tile)."},
+            "y0": {"type": "integer", "description": "Crop min y."},
+            "x1": {"type": "integer", "description": "Crop max x (inclusive)."},
+            "y1": {"type": "integer", "description": "Crop max y (inclusive)."},
+            "z": {"type": "integer", "description": "Building layer (default 0)."},
+            "max_cells": {"type": "integer", "description": "Area limit width*height (default 20000, capped 400000)."},
+        },
+    ),
+    _tool(
+        "check_connections",
+        "Connector audit for buildings in scope (island_id, or crop x0,y0,x1,y1 with optional z layer): lists matched connections (facing sides, same "
+        "medium, out<->in or junction) and unmatched connectors with reason (empty_tile, occupied_by_building, points_into_own_building, "
+        "no_facing_connector, medium_mismatch, neighbor_taken, flow_conflict). Uses live state + building_info. Text only, no screenshot.",
+        {
+            "island_id": {"type": "string", "description": "Audit every building on this island."},
+            "x0": {"type": "integer", "description": "Scope min x."},
+            "y0": {"type": "integer", "description": "Scope min y."},
+            "x1": {"type": "integer", "description": "Scope max x (inclusive)."},
+            "y1": {"type": "integer", "description": "Scope max y (inclusive)."},
+            "z": {"type": "integer", "description": "Only buildings on this layer (crop scope only)."},
+        },
+    ),
+    _tool(
+        "trace_flow",
+        "From the building at tile (x,y,z), follow item/fluid/signal flow along matched output->input connectors and report every path to its end "
+        "(empty_tile, no_facing_connector, terminal_no_output, loop, max_steps). Useful to check whether a line reaches its destination.",
+        {
+            "x": {"type": "integer", "description": "Global tile x of the start building."},
+            "y": {"type": "integer", "description": "Global tile y of the start building."},
+            "z": {"type": "integer", "description": "Layer of the start building (default 0)."},
+            "max_steps": {"type": "integer", "description": "Hop limit per path (default 200, capped 2000)."},
+        },
+        required=["x", "y"],
+    ),
+    _tool(
+        "list_designs",
+        "List reusable layouts in the local design library (knowledge/designs/<id>/). Optional filters: category, free-text query, tag.",
+        {
+            "category": {"type": "string", "description": "Filter by category (e.g. routing, cutting, painting)."},
+            "query": {"type": "string", "description": "Free-text search over id/title/description/tags."},
+            "tag": {"type": "string", "description": "Filter by tag."},
+        },
+    ),
+    _tool(
+        "get_design",
+        "Read one design from the local library: meta, layout (buildings with x,y,z,rotation,definition), validation issues and an ASCII preview "
+        "by default. rotation 0=E,1=S,2=W,3=N.",
+        {
+            "id": {"type": "string", "description": "Design id (slug)."},
+            "render": {"type": "boolean", "description": "Include ASCII preview (default true)."},
+        },
+        required=["id"],
+    ),
+    _tool(
+        "export_design",
+        "Save the buildings inside a live area (island_id, or crop x0,y0,x1,y1; optional z layer) as a reusable design in the local library "
+        "(knowledge/designs/<id>/design.json + layout.json). Coordinates are normalized so the min corner is (0,0,0); anchor_world records the "
+        "original global position. Set overwrite=true to replace an existing design.",
+        {
+            "id": {"type": "string", "description": "New design id (slug: a-z0-9_-)."},
+            "title": {"type": "string", "description": "Human title."},
+            "category": {"type": "string", "description": "Category slug (default general)."},
+            "description": {"type": "string", "description": "What the design does."},
+            "tags": {"type": "array", "items": {"type": "string"}},
+            "island_id": {"type": "string", "description": "Export all buildings on this island."},
+            "x0": {"type": "integer"}, "y0": {"type": "integer"}, "x1": {"type": "integer"}, "y1": {"type": "integer"},
+            "z": {"type": "integer", "description": "Only buildings on this layer."},
+            "overwrite": {"type": "boolean", "description": "Replace an existing design with the same id (default false)."},
+        },
+        required=["id"],
+    ),
+    _tool(
+        "place_design",
+        "Place a library design into the live game at anchor (x,y,z) with clockwise rotation 0..3 (anchor = min corner of the rotated layout). "
+        "ALWAYS runs a preflight first: loads surface state + island_tiles and checks every footprint tile for occupancy/buildability (conflicts: "
+        "occupied, not_on_island, not_buildable, notch_tile, design_overlap, layer_not_covered). dry_run default true only reports; set "
+        "dry_run=false to actually place (refused with CONFLICT and nothing placed if the preflight finds conflicts).",
+        {
+            "id": {"type": "string", "description": "Design id."},
+            "x": {"type": "integer", "description": "Anchor global tile x."},
+            "y": {"type": "integer", "description": "Anchor global tile y."},
+            "z": {"type": "integer", "description": "Anchor layer (default 0)."},
+            "rotation": {"type": "integer", "description": "Clockwise rotation 0..3 (default 0)."},
+            "dry_run": {"type": "boolean", "description": "Preflight only (default true)."},
+            "force": {"type": "boolean", "description": "Passed to place_buildings (default true)."},
+        },
+        required=["id", "x", "y"],
     ),
 ]
 
@@ -385,6 +521,10 @@ TOOL_ACTIONS = {
     "get_shape_legend": "shape_legend",
     "get_resources": "resources",
     "get_island_catalog": "island_catalog",
+    "get_island_info": "island_info",
+    "get_hub_slots": "hub_slots",
+    "get_extraction_spots": "extraction_spots",
+    "save_game": "save_game",
     "get_island_tiles": "island_tiles",
     "place_islands": "place_islands",
     "delete_islands": "delete_islands",
@@ -404,6 +544,8 @@ TOOL_ARG_KEYS = {
     "inspect_tile": ["x", "y", "z"],
     "get_building_info": ["definition"],
     "get_resources": ["x", "y", "radius_superchunks", "limit"],
+    "get_island_info": ["definition"],
+    "get_extraction_spots": ["island_id"],
     "get_island_tiles": ["island_id", "layers"],
     "place_islands": ["items", "force"],
     "delete_islands": ["ids", "force"],
@@ -413,6 +555,13 @@ TOOL_ARG_KEYS = {
     "set_camera": ["x", "y", "zoom", "rotation", "building_layer", "island_layer"],
     "capture_screenshot": ["path"],
     "analyze_shape": ["shape", "rotate"],
+    "render_map": ["island_id", "x0", "y0", "x1", "y1", "z", "max_cells"],
+    "check_connections": ["island_id", "x0", "y0", "x1", "y1", "z"],
+    "trace_flow": ["x", "y", "z", "max_steps"],
+    "list_designs": ["category", "query", "tag"],
+    "get_design": ["id", "render"],
+    "export_design": ["id", "title", "category", "description", "tags", "island_id", "x0", "y0", "x1", "y1", "z", "overwrite"],
+    "place_design": ["id", "x", "y", "z", "rotation", "dry_run", "force"],
 }
 
 # --------------------------------------------------------------------------- #
@@ -550,6 +699,547 @@ def _call_analyze_shape(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return _tool_text(payload, is_error=False)
 
 
+# --------------------------------------------------------------------------- #
+# Text world view + design library tools (composed from bridge RPCs)
+# --------------------------------------------------------------------------- #
+
+DESIGNS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "knowledge", "designs")
+_BUILDING_INFO_CACHE: Dict[str, Dict[str, Any]] = {}
+
+
+def clear_caches() -> None:
+    _BUILDING_INFO_CACHE.clear()
+
+
+def _json_error(code: str, message: str, **extra: Any) -> Dict[str, Any]:
+    payload: Dict[str, Any] = {"ok": False, "error": {"code": code, "message": message}}
+    payload.update(extra)
+    return _tool_text(payload, is_error=True)
+
+
+def _dedupe_warnings(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    seen = set()
+    out: List[Dict[str, Any]] = []
+    for w in items:
+        key = (str(w.get("definition", "")), str(w.get("message", "")))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(w)
+    return out
+
+
+def _int_arg(args: Dict[str, Any], key: str, default: Any = None) -> Optional[int]:
+    value = args.get(key, default)
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError("%s must be an integer" % key)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    raise ValueError("%s must be an integer" % key)
+
+
+def _building_info(definition: str) -> Dict[str, Any]:
+    """Cached building_info RPC; returns the result dict or {'__error__': err}."""
+    cached = _BUILDING_INFO_CACHE.get(definition)
+    if cached is not None:
+        return cached
+    response = _rpc("building_info", {"definition": definition})
+    if not response.get("ok"):
+        err = response.get("error") or {"code": "INTERNAL", "message": "building_info failed"}
+        return {"__error__": err}
+    result = response.get("result")
+    if not isinstance(result, dict):
+        return {"__error__": {"code": "BAD_RESPONSE", "message": "building_info returned no object"}}
+    _BUILDING_INFO_CACHE[definition] = result
+    return result
+
+
+def _collect_infos(definitions: Any) -> Any:
+    infos: Dict[str, Dict[str, Any]] = {}
+    warnings: List[Dict[str, Any]] = []
+    for definition in sorted({str(d) for d in definitions if isinstance(d, str) and d}):
+        info = _building_info(definition)
+        if "__error__" in info:
+            warnings.append({"definition": definition, "message": "building_info failed", "error": info["__error__"]})
+            continue
+        infos[definition] = info
+    return infos, warnings
+
+
+def _fetch_state(include_buildings: bool = True, include_islands: bool = False, max_buildings: int = 100000):
+    response = _rpc("state", {
+        "include_buildings": bool(include_buildings),
+        "include_islands": bool(include_islands),
+        "max_buildings": int(max_buildings),
+    })
+    if not response.get("ok"):
+        return None, response.get("error") or {"code": "INTERNAL", "message": "state failed"}
+    result = response.get("result")
+    return (result if isinstance(result, dict) else {}), None
+
+
+def _island_bounds(island: Any) -> Optional[Any]:
+    b = island.get("bounds") if isinstance(island, dict) else None
+    if not isinstance(b, dict):
+        return None
+    keys = ("min_tile_x", "min_tile_y", "max_tile_x", "max_tile_y")
+    if not all(isinstance(b.get(k), int) and not isinstance(b.get(k), bool) for k in keys):
+        return None
+    return (int(b["min_tile_x"]), int(b["min_tile_y"]), int(b["max_tile_x"]), int(b["max_tile_y"]))
+
+
+def _resolve_area(args: Dict[str, Any], islands: List[Dict[str, Any]]) -> Any:
+    """Returns ((x0,y0,x1,y1), island_id, error_payload_or_None)."""
+    island_id = args.get("island_id")
+    bounds = None
+    if island_id is not None:
+        island = next((i for i in islands if str(i.get("id")) == str(island_id)), None)
+        if island is None:
+            return None, None, _json_error("NOT_FOUND", "island '%s' not found in state.islands" % island_id)
+        bounds = _island_bounds(island)
+    keys = ("x0", "y0", "x1", "y1")
+    if any(args.get(k) is not None for k in keys):
+        if not all(args.get(k) is not None for k in keys):
+            return None, None, _tool_error("INVALID_ARGS", "x0, y0, x1, y1 must all be provided together")
+        try:
+            box = (_int_arg(args, "x0"), _int_arg(args, "y0"), _int_arg(args, "x1"), _int_arg(args, "y1"))
+        except ValueError as exc:
+            return None, None, _tool_error("INVALID_ARGS", str(exc))
+    elif bounds is not None:
+        box = bounds
+    else:
+        return None, None, _tool_error("INVALID_ARGS", "provide island_id or x0,y0,x1,y1")
+    x0, y0, x1, y1 = box
+    if x1 < x0 or y1 < y0:
+        return None, None, _tool_error("INVALID_ARGS", "empty box: need x1>=x0 and y1>=y0")
+    return box, island_id, None
+
+
+def _call_render_map(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("render_map", arguments)
+        z = _int_arg(args, "z", 0)
+        max_cells = _int_arg(args, "max_cells", 20000)
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    if max_cells is None or max_cells < 1:
+        return _tool_error("INVALID_ARGS", "max_cells must be a positive integer")
+    max_cells = min(max_cells, 400000)
+    state, err = _fetch_state(True, True)
+    if err is not None:
+        return _tool_text({"ok": False, "error": err}, is_error=True)
+    islands = [i for i in state.get("islands") or [] if isinstance(i, dict)]
+    box, island_id, problem = _resolve_area(args, islands)
+    if problem is not None:
+        return problem
+    x0, y0, x1, y1 = box
+    width, height = x1 - x0 + 1, y1 - y0 + 1
+    if width * height > max_cells:
+        return _tool_error("INVALID_ARGS", "area %dx%d=%d cells exceeds max_cells=%d; crop with x0,y0,x1,y1 or raise max_cells" % (width, height, width * height, max_cells))
+    grid = world_view.empty_grid(x0, y0, x1, y1)
+    warnings: List[Dict[str, Any]] = []
+    touched: List[Any] = []
+    for isl in islands:
+        b = _island_bounds(isl)
+        if b is None:
+            continue
+        if b[2] < x0 or b[0] > x1 or b[3] < y0 or b[1] > y1:
+            continue
+        touched.append(isl.get("id"))
+        response = _rpc("island_tiles", {"island_id": isl.get("id"), "layers": [z]})
+        if not response.get("ok"):
+            warnings.append({"island_id": isl.get("id"), "message": "island_tiles failed", "error": response.get("error")})
+            continue
+        result = response.get("result") or {}
+        for layer in result.get("layers") or []:
+            if isinstance(layer, dict) and int(layer.get("layer", -1)) == z:
+                world_view.apply_terrain(grid, x0, y0, layer)
+    if not touched and island_id is not None:
+        warnings.append({"message": "island bounds did not intersect the requested box"})
+    buildings = [b for b in state.get("buildings") or [] if isinstance(b, dict)]
+    infos, info_warnings = _collect_infos({b.get("definition") for b in buildings})
+    area_buildings = []
+    for b in buildings:
+        info = infos.get(b.get("definition"))
+        tiles = world_view.world_tiles(b, (info or {}).get("tiles") or [])
+        if any(tz == z and x0 <= tx <= x1 and y0 <= ty <= y1 for tx, ty, tz in tiles):
+            area_buildings.append(b)
+    area_buildings.sort(key=lambda b: (int(b.get("y", 0)), int(b.get("x", 0)), int(b.get("z", 0)), str(b.get("id", ""))))
+    rendered = world_view.render_map(grid, x0, y0, z, area_buildings, infos)
+    payload = {
+        "ok": True, "z": z, "x0": x0, "y0": y0, "width": width, "height": height,
+        "rows": rendered["rows"], "legend": rendered["legend"],
+        "terrain_legend": {" ": "not island / outside", "#": "buildable empty", "n": "notch (buildable, risky)", ".": "valid tile, not buildable", "B": "occupied tile without a glyph"},
+        "buildings": [
+            {"id": b.get("id"), "definition": b.get("definition"), "x": b.get("x"), "y": b.get("y"), "z": b.get("z"), "rotation": b.get("rotation")}
+            for b in area_buildings
+        ],
+        "islands": touched, "clipped_tiles": rendered["clipped_tiles"],
+        "warnings": _dedupe_warnings(info_warnings + warnings),
+    }
+    return _tool_text(payload)
+
+
+def _call_check_connections(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("check_connections", arguments)
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    state, err = _fetch_state(True, False)
+    if err is not None:
+        return _tool_text({"ok": False, "error": err}, is_error=True)
+    buildings = [b for b in state.get("buildings") or [] if isinstance(b, dict)]
+    island_id = args.get("island_id")
+    scope_ids = set()
+    scope: Dict[str, Any] = {}
+    if island_id is not None:
+        for b in buildings:
+            if str(b.get("island")) == str(island_id):
+                scope_ids.add(str(b.get("id")))
+        scope = {"island_id": island_id}
+    else:
+        keys = ("x0", "y0", "x1", "y1")
+        if not all(args.get(k) is not None for k in keys):
+            return _tool_error("INVALID_ARGS", "provide island_id or x0,y0,x1,y1")
+        try:
+            x0, y0, x1, y1 = (_int_arg(args, "x0"), _int_arg(args, "y0"), _int_arg(args, "x1"), _int_arg(args, "y1"))
+            zf = _int_arg(args, "z")
+        except ValueError as exc:
+            return _tool_error("INVALID_ARGS", str(exc))
+        scope = {"x0": x0, "y0": y0, "x1": x1, "y1": y1}
+        if zf is not None:
+            scope["z"] = zf
+        for b in buildings:
+            bx, by, bz = int(b.get("x", 0)), int(b.get("y", 0)), int(b.get("z", 0))
+            if x0 <= bx <= x1 and y0 <= by <= y1 and (zf is None or bz == zf):
+                scope_ids.add(str(b.get("id")))
+    infos, info_warnings = _collect_infos({b.get("definition") for b in buildings})
+    audit = world_view.analyze_connections(buildings, infos)
+    connections = []
+    for c in audit["connections"]:
+        f_id, t_id = str(c["from"]["id"]), str(c["to"]["id"])
+        in_from, in_to = f_id in scope_ids, t_id in scope_ids
+        if not (in_from or in_to):
+            continue
+        entry = dict(c)
+        if not (in_from and in_to):
+            entry["external"] = True
+        connections.append(entry)
+    unmatched = [u for u in audit["unmatched"] if str(u["id"]) in scope_ids]
+    referenced = set()
+    for c in connections:
+        referenced.add(str(c["from"]["id"]))
+        referenced.add(str(c["to"]["id"]))
+    for u in unmatched:
+        referenced.add(str(u["id"]))
+    labels = {str(b.get("id")): world_view.building_label(b) for b in buildings if str(b.get("id")) in referenced}
+    connector_count = 0
+    for b in buildings:
+        if str(b.get("id")) in scope_ids:
+            info = infos.get(b.get("definition"))
+            if info:
+                connector_count += len(world_view.world_connectors(b, info.get("connectors") or []))
+    payload = {
+        "ok": True, "scope": scope, "scope_building_count": len(scope_ids),
+        "connector_count": connector_count, "connection_count": len(connections),
+        "connections": connections, "unmatched_count": len(unmatched), "unmatched": unmatched,
+        "all_connected": len(unmatched) == 0, "nodes": labels,
+        "warnings": _dedupe_warnings(info_warnings + audit["warnings"]),
+    }
+    return _tool_text(payload)
+
+
+def _call_trace_flow(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("trace_flow", arguments)
+        x = _int_arg(args, "x")
+        y = _int_arg(args, "y")
+        z = _int_arg(args, "z", 0)
+        max_steps = _int_arg(args, "max_steps", 200)
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    if x is None or y is None:
+        return _tool_error("INVALID_ARGS", "x and y are required")
+    if max_steps is None or max_steps < 1:
+        return _tool_error("INVALID_ARGS", "max_steps must be positive")
+    max_steps = min(max_steps, 2000)
+    inspect = _rpc("inspect_tile", {"x": x, "y": y, "z": z})
+    if not inspect.get("ok"):
+        return _tool_text({"ok": False, "error": inspect.get("error") or {"code": "INTERNAL", "message": "inspect_tile failed"}}, is_error=True)
+    tile = inspect.get("result") or {}
+    start = tile.get("building")
+    if not isinstance(start, dict):
+        return _json_error("NOT_FOUND", "no building at (%d,%d,%d)" % (x, y, z))
+    start_id = str(start.get("id", ""))
+    state, err = _fetch_state(True, False)
+    if err is not None:
+        return _tool_text({"ok": False, "error": err}, is_error=True)
+    buildings = [b for b in state.get("buildings") or [] if isinstance(b, dict)]
+    if not any(str(b.get("id")) == start_id for b in buildings):
+        buildings.insert(0, start)
+    infos, info_warnings = _collect_infos({b.get("definition") for b in buildings})
+    trace = world_view.trace_flow(buildings, infos, start_id, max_steps=max_steps)
+    payload = {
+        "ok": True,
+        "start": {"id": start_id, "definition": start.get("definition"), "x": start.get("x"), "y": start.get("y"), "z": start.get("z"), "rotation": start.get("rotation")},
+        "paths": trace["paths"], "node_count": len(trace["nodes"]), "nodes": trace["nodes"],
+        "warnings": _dedupe_warnings(info_warnings + trace["warnings"]),
+    }
+    return _tool_text(payload)
+
+
+def _call_list_designs(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("list_designs", arguments)
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    entries = designs.list_designs(DESIGNS_DIR, args.get("category"), args.get("query"), args.get("tag"))
+    return _tool_text({"ok": True, "root": "knowledge/designs", "count": len(entries), "designs": entries})
+
+
+def _call_get_design(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("get_design", arguments)
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    design_id = args.get("id")
+    if not isinstance(design_id, str) or not design_id.strip():
+        return _tool_error("INVALID_ARGS", "id is required")
+    try:
+        loaded = designs.load_design(DESIGNS_DIR, design_id)
+    except designs.DesignError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    except FileNotFoundError as exc:
+        return _json_error("NOT_FOUND", str(exc))
+    except (ValueError, OSError) as exc:
+        return _json_error("BAD_DESIGN", "%s: %s" % (type(exc).__name__, exc))
+    layout = loaded["layout"]
+    issues = designs.validate_layout(layout)
+    payload: Dict[str, Any] = {"ok": True, "id": loaded["id"], "meta": loaded["meta"], "layout": layout, "valid": not issues, "issues": issues}
+    if args.get("render", True) is not False and isinstance(layout, dict):
+        payload["render"] = designs.render_layout(layout)
+    return _tool_text(payload)
+
+
+def _call_export_design(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("export_design", arguments)
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    raw_id = args.get("id")
+    if not isinstance(raw_id, str) or not raw_id.strip():
+        return _tool_error("INVALID_ARGS", "id is required")
+    try:
+        design_id = designs.normalize_slug(raw_id, "id")
+        category = designs.normalize_slug(args.get("category") or "general", "category")
+    except designs.DesignError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    tags = args.get("tags") or []
+    if not isinstance(tags, list) or any(not isinstance(t, str) for t in tags):
+        return _tool_error("INVALID_ARGS", "tags must be an array of strings")
+    try:
+        zf = _int_arg(args, "z")
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    state, err = _fetch_state(True, True)
+    if err is not None:
+        return _tool_text({"ok": False, "error": err}, is_error=True)
+    buildings = [b for b in state.get("buildings") or [] if isinstance(b, dict)]
+    island_id = args.get("island_id")
+    source_island = None
+    scope: List[Dict[str, Any]] = []
+    if island_id is not None:
+        source_island = str(island_id)
+        scope = [b for b in buildings if str(b.get("island")) == source_island and (zf is None or int(b.get("z", 0)) == zf)]
+    else:
+        keys = ("x0", "y0", "x1", "y1")
+        if not all(args.get(k) is not None for k in keys):
+            return _tool_error("INVALID_ARGS", "provide island_id or x0,y0,x1,y1")
+        try:
+            x0, y0, x1, y1 = (_int_arg(args, "x0"), _int_arg(args, "y0"), _int_arg(args, "x1"), _int_arg(args, "y1"))
+        except ValueError as exc:
+            return _tool_error("INVALID_ARGS", str(exc))
+        scope = [b for b in buildings if x0 <= int(b.get("x", 0)) <= x1 and y0 <= int(b.get("y", 0)) <= y1 and (zf is None or int(b.get("z", 0)) == zf)]
+    local = []
+    if scope:
+        base_x = min(int(b.get("x", 0)) for b in scope)
+        base_y = min(int(b.get("y", 0)) for b in scope)
+        base_z = zf if zf is not None else min(int(b.get("z", 0)) for b in scope)
+        for b in scope:
+            definition = str(b.get("definition", ""))
+            if not definition:
+                continue
+            local.append({
+                "x": int(b.get("x", 0)) - base_x, "y": int(b.get("y", 0)) - base_y, "z": int(b.get("z", 0)) - base_z,
+                "rotation": world_view.normalize_rotation(b.get("rotation", 0)), "definition": definition,
+            })
+    if not local:
+        return _json_error("NOT_FOUND", "no buildings found in the export scope")
+    local.sort(key=lambda e: (e["z"], e["y"], e["x"], e["definition"]))
+    width = max(e["x"] for e in local) + 1
+    height = max(e["y"] for e in local) + 1
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    source = {"origin": "exported_from_live", "game_version": state.get("game_version"), "exported_at": now, "island_id": source_island, "anchor_world": {"x": base_x, "y": base_y, "z": base_z}}
+    layout = {"layout_version": designs.LAYOUT_VERSION, "id": design_id, "category": category, "size": {"width": width, "height": height}, "buildings": local, "source": source}
+    meta = {"id": design_id, "title": str(args.get("title") or design_id), "category": category, "description": str(args.get("description") or ""), "tags": [str(t) for t in tags], "created_at": now, "layout_version": designs.LAYOUT_VERSION, "building_count": len(local), "size": {"width": width, "height": height}, "source": source}
+    try:
+        written = designs.write_design(DESIGNS_DIR, design_id, meta, layout, overwrite=bool(args.get("overwrite", False)))
+    except designs.DesignError as exc:
+        return _json_error("INVALID_DESIGN", str(exc))
+    except FileExistsError as exc:
+        return _json_error("EXISTS", str(exc))
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    payload = {
+        "ok": True, "id": design_id,
+        "files": {
+            "design": os.path.relpath(written["design"], base_dir).replace(os.sep, "/"),
+            "layout": os.path.relpath(written["layout"], base_dir).replace(os.sep, "/"),
+        },
+        "building_count": len(local), "size": {"width": width, "height": height},
+        "anchor_world": {"x": base_x, "y": base_y, "z": base_z},
+        "warnings": ["size covers building origins only; multi-tile footprints may extend past the origin span"],
+    }
+    return _tool_text(payload)
+
+
+def _call_place_design(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("place_design", arguments)
+        ax = _int_arg(args, "x")
+        ay = _int_arg(args, "y")
+        az = _int_arg(args, "z", 0)
+        rot = _int_arg(args, "rotation", 0)
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    design_id = args.get("id")
+    if not isinstance(design_id, str) or not design_id.strip():
+        return _tool_error("INVALID_ARGS", "id is required")
+    if ax is None or ay is None:
+        return _tool_error("INVALID_ARGS", "x and y (anchor tile) are required")
+    if rot not in (0, 1, 2, 3):
+        return _tool_error("INVALID_ARGS", "rotation must be 0..3 (0=E,1=S,2=W,3=N clockwise)")
+    dry_run = args.get("dry_run", True)
+    dry_run = True if dry_run is None else bool(dry_run)
+    force = args.get("force", True)
+    force = True if force is None else bool(force)
+    try:
+        loaded = designs.load_design(DESIGNS_DIR, design_id)
+    except designs.DesignError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    except FileNotFoundError as exc:
+        return _json_error("NOT_FOUND", str(exc))
+    except (ValueError, OSError) as exc:
+        return _json_error("BAD_DESIGN", "%s: %s" % (type(exc).__name__, exc))
+    layout = loaded["layout"]
+    issues = designs.validate_layout(layout)
+    if issues:
+        return _json_error("INVALID_DESIGN", "layout has issues: " + "; ".join(issues[:5]), issues=issues)
+    rotated = designs.rotate_layout(layout, rot)
+    entities = []
+    for b in rotated.get("buildings") or []:
+        entities.append({
+            "x": ax + int(b.get("x", 0)), "y": ay + int(b.get("y", 0)), "z": az + int(b.get("z", 0)),
+            "rotation": world_view.normalize_rotation(b.get("rotation", 0)), "definition": str(b.get("definition", "")),
+        })
+    state, err = _fetch_state(True, True)
+    if err is not None:
+        return _tool_text({"ok": False, "error": err}, is_error=True)
+    existing = [b for b in state.get("buildings") or [] if isinstance(b, dict)]
+    infos, info_warnings = _collect_infos({e["definition"] for e in entities} | {b.get("definition") for b in existing})
+    footprints = []
+    for e in entities:
+        info = infos.get(e["definition"])
+        footprints.append(world_view.world_tiles(e, (info or {}).get("tiles") or []))
+    responses = []
+    touched = []
+    warnings = list(info_warnings)
+    for isl in state.get("islands") or []:
+        if not isinstance(isl, dict):
+            continue
+        b = _island_bounds(isl)
+        if b is None:
+            continue
+        layer_needed = set()
+        for tiles in footprints:
+            for tx, ty, tz in tiles:
+                if b[0] <= tx <= b[2] and b[1] <= ty <= b[3]:
+                    layer_needed.add(tz)
+        if not layer_needed:
+            continue
+        response = _rpc("island_tiles", {"island_id": isl.get("id"), "layers": sorted(layer_needed)})
+        if not response.get("ok"):
+            warnings.append({"island_id": isl.get("id"), "message": "island_tiles failed", "error": response.get("error")})
+            continue
+        responses.append(response.get("result") or {})
+        touched.append({"island_id": isl.get("id"), "layers": sorted(layer_needed)})
+    terrain, layers_available = world_view.terrain_lookup(responses)
+    owner = world_view.tile_owners(existing, infos)
+    check = world_view.placement_conflicts(entities, infos, terrain, layers_available, owner=owner)
+    warnings = _dedupe_warnings(warnings + check["warnings"])
+    preview = entities[:100]
+    payload = {
+        "ok": True, "dry_run": dry_run, "design": design_id, "rotation": rot,
+        "anchor": {"x": ax, "y": ay, "z": az},
+        "entity_count": len(entities), "entities": preview,
+        "placement_ok": check["conflict_count"] == 0, "conflict_count": check["conflict_count"],
+        "conflicts": check["conflicts"], "islands_checked": touched, "warnings": warnings,
+    }
+    if len(entities) > len(preview):
+        payload["entities_truncated"] = True
+    if dry_run:
+        return _tool_text(payload)
+    if check["conflict_count"] > 0:
+        return _tool_text({
+            "ok": False,
+            "error": {"code": "CONFLICT", "message": "%d placement conflict(s); nothing was placed" % check["conflict_count"]},
+            "dry_run": False, "conflict_count": check["conflict_count"], "conflicts": check["conflicts"],
+            "islands_checked": touched, "warnings": warnings,
+        }, is_error=True)
+    response = _rpc("place_buildings", {"items": entities, "force": force})
+    if not response.get("ok"):
+        err2 = response.get("error") or {"code": "INTERNAL", "message": "place_buildings failed"}
+        return _tool_text({"ok": False, "error": err2, "dry_run": False, "warnings": warnings}, is_error=True)
+    result = response.get("result") or {}
+    return _tool_text({
+        "ok": True, "dry_run": False, "design": design_id, "rotation": rot,
+        "anchor": {"x": ax, "y": ay, "z": az},
+        "succeeded": result.get("succeeded"), "failed": result.get("failed"), "results": result.get("results"),
+        "warnings": warnings,
+    })
+
+
+TEXT_TOOLS = (
+    "render_map",
+    "check_connections",
+    "trace_flow",
+    "list_designs",
+    "get_design",
+    "export_design",
+    "place_design",
+)
+
+
+def _call_text_tool(name: str, arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    if name == "render_map":
+        return _call_render_map(arguments)
+    if name == "check_connections":
+        return _call_check_connections(arguments)
+    if name == "trace_flow":
+        return _call_trace_flow(arguments)
+    if name == "list_designs":
+        return _call_list_designs(arguments)
+    if name == "get_design":
+        return _call_get_design(arguments)
+    if name == "export_design":
+        return _call_export_design(arguments)
+    if name == "place_design":
+        return _call_place_design(arguments)
+    return _tool_error("UNKNOWN_TOOL", "unknown tool '%s'" % name)
+
 def _clean_args(tool_name: str, arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     args = arguments or {}
     if not isinstance(args, dict):
@@ -590,6 +1280,9 @@ def _call_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[st
 
     if name == "analyze_shape":
         return _call_analyze_shape(arguments)
+
+    if name in TEXT_TOOLS:
+        return _call_text_tool(name, arguments)
 
     action = TOOL_ACTIONS.get(name)
     if action is None:
@@ -674,19 +1367,25 @@ def handle_message(message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
                     "Tools drive a running Shapez 2 game session through the local Shapez2AIBridge mod. "
+                    "Work from TEXT, not screenshots: the text tools give the same map, wiring and flow facts a screenshot would, "
+                    "plus exact coordinates and connector data a screenshot cannot. Only call capture_screenshot as a last resort. "
                     "Recommended flow: shapez2_status -> get_game_state -> get_goals (target shapes) -> get_resources (shape/fluid "
-                    "patches on the map) -> get_island_catalog + place_islands (platforms on free chunks) -> get_island_tiles -> "
-                    "get_building_catalog + get_building_info (footprint/connectors/rotation) -> place_buildings / delete_buildings "
-                    "-> set_simulation_speed -> poll get_goals (hub stored shapes) . Use analyze_shape to decode target shape codes "
-                    "and get_shape_legend for live part/color codes, set_camera to look at a tile region, undo/redo to step the "
-                    "game's own action history, and capture_screenshot to see the screen. Coordinates are global tile coordinates "
-                    "(x, y, z layer), chunks are 20x20 tiles (chunk = floor(tile / 20)); rotation 0=East, 1=South, 2=West, "
-                    "3=North. Shape codes look like 'CuCuCuCu' or 'RbRbRbRb:CrCrCrCr' (layers split by ':', each layer = pairs of "
-                    "shape+color quadrants TR,BR,BL,TL; '--' = empty; C=Circle, R=Rectangle, S=Star, W=Diamond, P=Pin, c=Crystal; "
-                    "u=uncolored, r=red, g=green, b=blue, y=yellow, c=cyan, m=magenta, w=white, k=black). All tools return JSON text. "
-                    "An in-game HUD (draggable, collapsible, top-center by default) shows the AI connection state: green dot = "
-                    "this server is sending heartbeats, red = not connected, amber = paused. The player can press [暂停 AI]/[恢复 AI] "
-                    "in the HUD; while paused every write tool fails with error code AI_PAUSED until set_ai_paused(false) or the player resumes."
+                    "patches on the map) -> get_island_catalog + place_islands (platforms on free chunks) -> get_island_tiles or "
+                    "render_map (ASCII view of an island/box at layer z: terrain # n . space + building glyphs with rotation arrows) -> "
+                    "get_building_catalog + get_building_info (footprint/connectors/rotation) -> place_buildings / delete_buildings -> "
+                    "check_connections (unmatched output connectors with reasons) and trace_flow (follow item flow from a tile) -> "
+                    "set_simulation_speed -> poll get_goals (hub stored shapes). Design library: list_designs / get_design (validate + "
+                    "ASCII render) / place_design (dry_run default true, preflight against terrain then place_buildings) / export_design "
+                    "(copy the live buildings in an island or box into knowledge/designs/<id>). Use analyze_shape to decode target shape "
+                    "codes and get_shape_legend for live part/color codes, set_camera to aim the view, undo/redo to step the game's own "
+                    "action history. Coordinates are global tile coordinates (x, y, z layer), chunks are 20x20 tiles (chunk = "
+                    "floor(tile / 20)); rotation 0=East, 1=South, 2=West, 3=North (clockwise on screen, +x East, +y South). Shape codes "
+                    "look like 'CuCuCuCu' or 'RbRbRbRb:CrCrCrCr' (layers split by ':', each layer = pairs of shape+color quadrants "
+                    "TR,BR,BL,TL; '--' = empty; C=Circle, R=Rectangle, S=Star, W=Diamond, P=Pin, c=Crystal; u=uncolored, r=red, "
+                    "g=green, b=blue, y=yellow, c=cyan, m=magenta, w=white, k=black). All tools return JSON text. An in-game HUD "
+                    "(draggable, collapsible, top-center by default) shows the AI connection state: green dot = this server is sending "
+                    "heartbeats, red = not connected, amber = paused. The player can press [暂停 AI]/[恢复 AI] in the HUD; while paused "
+                    "every write tool fails with error code AI_PAUSED until set_ai_paused(false) or the player resumes."
                 ),
             },
         )

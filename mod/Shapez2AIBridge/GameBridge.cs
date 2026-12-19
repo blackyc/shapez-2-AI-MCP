@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text;
 using Game.Core.Blueprint;
 using Game.Core.Content.Buildings;
+using Game.Core.Map.Simulation;
 using Game.Core.Coordinates;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -94,6 +95,7 @@ public static class GameBridge
             case "redo":
             case "place_islands":
             case "delete_islands":
+            case "save_game":
                 return true;
             default:
                 return false;
@@ -319,6 +321,21 @@ public static class GameBridge
 
             case "island_catalog":
                 return IslandCatalog();
+
+            case "island_info":
+                return IslandInfo(p);
+
+            case "hub_slots":
+                return HubSlotsInfo();
+
+            case "save_game":
+                return SaveGame();
+
+            case "debug_tile":
+                return DebugTile(p);
+
+            case "extraction_spots":
+                return ExtractionSpots(p);
 
             case "place_islands":
                 EnsureNotPaused();
@@ -1770,6 +1787,399 @@ public static class GameBridge
             groups.Add(new Dictionary<string, object> { ["group"] = gid, ["definitions"] = byGroup[gid] });
         }
         return new Dictionary<string, object> { ["groups"] = groups, ["group_count"] = groups.Count, ["definition_count"] = total };
+    }
+
+    // ------------------------------------------------------------------ island connector metadata / hub slots
+
+    private static string RotationName(int rotation)
+    {
+        switch (((rotation % 4) + 4) % 4)
+        {
+            case 0: return "East";
+            case 1: return "South";
+            case 2: return "West";
+            case 3: return "North";
+            default: return rotation.ToString();
+        }
+    }
+
+    private static void ReadIslandConnectors(object data, List<object> target)
+    {
+        if (data == null) return;
+        object listObj = null;
+        try
+        {
+            Type t = data.GetType();
+            FieldInfo f = t.GetField("AllConnections", InstanceFlags) ?? t.GetField("Connectors", InstanceFlags);
+            if (f != null) listObj = f.GetValue(data);
+            if (listObj == null)
+            {
+                PropertyInfo prop = t.GetProperty("Connectors", InstanceFlags | BindingFlags.Public);
+                if (prop != null) listObj = prop.GetValue(data);
+            }
+        }
+        catch { }
+        var en = listObj as System.Collections.IEnumerable;
+        if (en == null) return;
+        foreach (object io in en)
+        {
+            if (io == null) continue;
+            try
+            {
+                Type it = io.GetType();
+                object loc = it.GetProperty("Location", InstanceFlags | BindingFlags.Public)?.GetValue(io);
+                object con = it.GetProperty("Connector", InstanceFlags | BindingFlags.Public)?.GetValue(io);
+                int cx = 0, cy = 0, cz = 0;
+                string side = "";
+                string kind = "?";
+                if (con != null)
+                {
+                    string cn = con.GetType().Name;
+                    if (cn.IndexOf("SpaceBeltInput", StringComparison.Ordinal) >= 0) kind = "belt_in";
+                    else if (cn.IndexOf("SpaceBeltOutput", StringComparison.Ordinal) >= 0) kind = "belt_out";
+                    else if (cn.IndexOf("SpacePipeInput", StringComparison.Ordinal) >= 0) kind = "pipe_in";
+                    else if (cn.IndexOf("SpacePipeOutput", StringComparison.Ordinal) >= 0) kind = "pipe_out";
+                    else kind = cn;
+                }
+                if (loc != null)
+                {
+                    Type lt = loc.GetType();
+                    object pv = lt.GetField("Position", InstanceFlags | BindingFlags.Public)?.GetValue(loc);
+                    if (pv != null)
+                    {
+                        Type pt = pv.GetType();
+                        object vx = pt.GetField("x")?.GetValue(pv);
+                        object vy = pt.GetField("y")?.GetValue(pv);
+                        object vz = pt.GetField("z")?.GetValue(pv);
+                        if (vx != null) cx = Convert.ToInt32(vx);
+                        if (vy != null) cy = Convert.ToInt32(vy);
+                        if (vz != null) cz = Convert.ToInt32(vz);
+                    }
+                    object dv = lt.GetField("Direction", InstanceFlags | BindingFlags.Public)?.GetValue(loc);
+                    if (dv != null) side = DirectionName(dv);
+                }
+                target.Add(new Dictionary<string, object>
+                {
+                    ["chunk_x"] = cx,
+                    ["chunk_y"] = cy,
+                    ["chunk_z"] = cz,
+                    ["side"] = side,
+                    ["kind"] = kind
+                });
+            }
+            catch { }
+        }
+    }
+
+    private static object IslandInfo(JObject p)
+    {
+        GameSessionOrchestrator session = RequireSession();
+        GameMode mode = Field<GameMode>(session, "Mode");
+        string name = p["definition"]?.Value<string>();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new RpcException("MISSING_PARAM", "definition is required (island definition id from island_catalog)");
+        }
+        IIslandDefinition def = ResolveIslandDefinition(mode, name.Trim());
+        if (def == null) throw new RpcException("NOT_FOUND", "unknown island definition '" + name + "'");
+
+        string groupId = "";
+        try
+        {
+            if (def.CustomData.TryGet<IIslandDefinitionGroup>(out IIslandDefinitionGroup group) && group != null) groupId = group.Id.ToString();
+        }
+        catch { }
+
+        var chunks = new List<object>();
+        try
+        {
+            foreach (ChunkVector cv in def.Layout.GetChunkPositions())
+            {
+                chunks.Add(new Dictionary<string, object> { ["x"] = cv.x, ["y"] = cv.y, ["z"] = (int)cv.z });
+            }
+        }
+        catch { }
+
+        var connectors = new List<object>();
+        var placement = new List<object>();
+        try
+        {
+            foreach (object data in def.CustomData.All)
+            {
+                if (data == null) continue;
+                string tn = data.GetType().Name;
+                if (tn == "IslandConnectorData") ReadIslandConnectors(data, connectors);
+                else if (tn == "ExtraPlacementConnectorData") ReadIslandConnectors(data, placement);
+            }
+        }
+        catch { }
+
+        int? chunkCost = null;
+        try
+        {
+            if (def.CustomData.TryGet<ChunkCostProvider>(out ChunkCostProvider cp) && cp != null) chunkCost = cp.ChunkCost.Amount;
+        }
+        catch { }
+
+        return new Dictionary<string, object>
+        {
+            ["id"] = def.Id.ToString(),
+            ["group"] = groupId,
+            ["chunks"] = chunks,
+            ["connectors"] = connectors,
+            ["placement_connectors"] = placement,
+            ["chunk_cost"] = chunkCost
+        };
+    }
+
+    private static Dictionary<string, object> DumpObject(object obj, int depth, int maxItems)
+    {
+        var d = new Dictionary<string, object>();
+        if (obj == null) return d;
+        Type t = obj.GetType();
+        d["__type"] = t.Name;
+        if (depth <= 0) return d;
+        int count = 0;
+        foreach (PropertyInfo prop in t.GetProperties(InstanceFlags | BindingFlags.Public))
+        {
+            if (count++ >= maxItems) break;
+            if (prop.GetIndexParameters().Length > 0) continue;
+            try
+            {
+                object v = prop.GetValue(obj);
+                d[prop.Name] = DescribeValue(v, depth, 12);
+            }
+            catch (Exception ex) { d[prop.Name] = "ERR:" + ex.GetType().Name; }
+        }
+        foreach (FieldInfo field in t.GetFields(InstanceFlags | BindingFlags.Public))
+        {
+            if (count++ >= maxItems) break;
+            if (d.ContainsKey(field.Name)) continue;
+            try
+            {
+                object v = field.GetValue(obj);
+                d[field.Name] = DescribeValue(v, depth, 12);
+            }
+            catch (Exception ex) { d[field.Name] = "ERR:" + ex.GetType().Name; }
+        }
+        return d;
+    }
+
+    private static object DescribeValue(object v, int depth, int maxItems)
+    {
+        if (v == null) return null;
+        Type vt = v.GetType();
+        if (vt.IsPrimitive || vt.IsEnum || v is string || v is decimal) return v.ToString();
+        if (v is System.Collections.IEnumerable en)
+        {
+            int n = 0; var sample = new List<object>();
+            foreach (object item in en)
+            {
+                n++;
+                if (n <= 3) sample.Add(item == null ? null : item.ToString());
+            }
+            return new Dictionary<string, object> { ["count"] = n, ["sample"] = sample };
+        }
+        if (depth <= 1) return vt.Name;
+        return DumpObject(v, depth - 1, 10);
+    }
+
+    private static object ExtractionSpots(JObject p)
+    {
+        GameSessionOrchestrator session = RequireSession();
+        IMapModel map = Field<IMapModel>(session, "MapModel");
+        string islandFilter = p["island_id"]?.Value<string>();
+
+        ShapeMiningSystem shapeSystem = null;
+        FluidExtractingSystem fluidSystem = null;
+        try { map.Simulator.TryGetSystem<ShapeMiningSystem>(out shapeSystem); } catch { }
+        try { map.Simulator.TryGetSystem<FluidExtractingSystem>(out fluidSystem); } catch { }
+
+        var spots = new List<object>();
+        foreach (IslandModel island in map.Islands)
+        {
+            if (!string.IsNullOrEmpty(islandFilter) && island.Id.ToString() != islandFilter) continue;
+            string defId = island.Definition != null ? island.Definition.Id.ToString() : "";
+            bool isShape = defId.IndexOf("ShapeMiner", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool isFluid = defId.IndexOf("FluidMiner", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!isShape && !isFluid) continue;
+
+            var active = new List<object>();
+            var inactive = new List<object>();
+            try
+            {
+                GlobalChunkBounds b = island.Bounds;
+                for (int cy = b.Min.y; cy <= b.Max.y; cy++)
+                {
+                    for (int cx = b.Min.x; cx <= b.Max.x; cx++)
+                    {
+                        for (int ly = 0; ly < 20; ly++)
+                        {
+                            for (int lx = 0; lx < 20; lx++)
+                            {
+                                var pos = new GlobalTileCoordinate(cx * 20 + lx, cy * 20 + ly, 0);
+                                bool extractable = false;
+                                bool isActive = false;
+                                if (isShape && shapeSystem != null)
+                                {
+                                    extractable = shapeSystem.IsTileExtractable(pos);
+                                    isActive = extractable && shapeSystem.IsExtractionTileActive(pos);
+                                }
+                                else if (isFluid && fluidSystem != null)
+                                {
+                                    extractable = fluidSystem.IsTileExtractable(pos);
+                                    isActive = extractable && fluidSystem.IsExtractionTileActive(pos);
+                                }
+                                if (!extractable) continue;
+                                var entry = new Dictionary<string, object> { ["x"] = pos.x, ["y"] = pos.y };
+                                if (isActive) active.Add(entry);
+                                else inactive.Add(entry);
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            spots.Add(new Dictionary<string, object>
+            {
+                ["island_id"] = island.Id.ToString(),
+                ["definition"] = defId,
+                ["kind"] = isShape ? "shape" : "fluid",
+                ["chunk_x"] = island.Transform.Position.x,
+                ["chunk_y"] = island.Transform.Position.y,
+                ["rotation"] = (int)island.Transform.Rotation.Value,
+                ["active_tiles"] = active,
+                ["inactive_tiles"] = inactive,
+                ["active_count"] = active.Count,
+                ["inactive_count"] = inactive.Count
+            });
+        }
+        return new Dictionary<string, object>
+        {
+            ["spots"] = spots,
+            ["island_count"] = spots.Count,
+            ["shape_system_available"] = shapeSystem != null,
+            ["fluid_system_available"] = fluidSystem != null
+        };
+    }
+
+    private static object DebugTile(JObject p)
+    {
+        GameSessionOrchestrator session = RequireSession();
+        IMapModel map = Field<IMapModel>(session, "MapModel");
+        int x = RequireInt(p, "x");
+        int y = RequireInt(p, "y");
+        short z = (short)(p["z"]?.Value<int?>() ?? 0);
+        var pos = new GlobalTileCoordinate(x, y, z);
+        var result = new Dictionary<string, object> { ["x"] = x, ["y"] = y, ["z"] = z };
+        try
+        {
+            if (map.TryGetBuilding(pos, out BuildingModel b) && b.Definition != null)
+            {
+                result["building"] = BuildingToObj(b);
+            }
+        }
+        catch (Exception ex) { result["building_error"] = ex.Message; }
+        try
+        {
+            if (map.Simulator.TryFindTileSimulation(pos, out ILocalizedTileSimulation ts) && ts != null)
+            {
+                result["tile_sim_type"] = ts.GetType().Name;
+                object sim = ts.Simulation;
+                if (sim != null)
+                {
+                    result["sim"] = DumpObject(sim, 2, 24);
+                    PropertyInfo inner = sim.GetType().GetProperty("Simulation", InstanceFlags | BindingFlags.Public);
+                    if (inner != null)
+                    {
+                        object innerSim = inner.GetValue(sim);
+                        if (innerSim != null && !ReferenceEquals(innerSim, sim)) result["inner_sim"] = DumpObject(innerSim, 2, 24);
+                    }
+                }
+            }
+            else
+            {
+                result["tile_sim_type"] = null;
+            }
+        }
+        catch (Exception ex) { result["sim_error"] = ex.GetType().Name + ": " + ex.Message; }
+        try
+        {
+            GlobalChunkCoordinate chunk = pos.ToChunkCoordinate();
+            if (map.Simulator.TryFindChunkSimulation(in chunk, out ILocalizedChunkSimulation cs) && cs != null)
+            {
+                result["chunk_sim_type"] = cs.Simulation != null ? cs.Simulation.GetType().Name : cs.GetType().Name;
+                result["chunk_sim"] = DumpObject(cs.Simulation, 3, 24);
+            }
+            else
+            {
+                result["chunk_sim_type"] = null;
+            }
+        }
+        catch (Exception ex) { result["chunk_sim_error"] = ex.GetType().Name + ": " + ex.Message; }
+        return result;
+    }
+
+    private static object SaveGame()
+    {
+        GameSessionOrchestrator session = RequireSession();
+        bool saved = false;
+        string error = null;
+        try
+        {
+            saved = session.TrySaveCurrentSync();
+        }
+        catch (Exception ex)
+        {
+            error = ex.GetType().Name + ": " + ex.Message;
+        }
+        return new Dictionary<string, object> { ["saved"] = saved, ["error"] = error };
+    }
+
+    private static object HubSlotsInfo()
+    {
+        RequireSession();
+        var slots = new List<object>();
+        var unavailable = new List<object>();
+        try
+        {
+            HubSlots hubSlots = StaticGameCoreAccessor.G.HubObserver.HubSlots;
+            if (hubSlots != null)
+            {
+                foreach (GlobalTileTransform t in hubSlots.InputSlots)
+                {
+                    slots.Add(new Dictionary<string, object>
+                    {
+                        ["x"] = t.Position.x,
+                        ["y"] = t.Position.y,
+                        ["z"] = (int)t.Position.z,
+                        ["rotation"] = (int)t.Rotation.Value,
+                        ["flow"] = RotationName((int)t.Rotation.Value)
+                    });
+                }
+                foreach (GlobalTileTransform t in hubSlots.UnavailableInputSlots)
+                {
+                    unavailable.Add(new Dictionary<string, object>
+                    {
+                        ["x"] = t.Position.x,
+                        ["y"] = t.Position.y,
+                        ["z"] = (int)t.Position.z,
+                        ["rotation"] = (int)t.Rotation.Value
+                    });
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            return new Dictionary<string, object> { ["error"] = ex.GetType().Name + ": " + ex.Message };
+        }
+        return new Dictionary<string, object>
+        {
+            ["input_slots"] = slots,
+            ["input_count"] = slots.Count,
+            ["unavailable_slots"] = unavailable,
+            ["note"] = "Place a BeltPortSender building on an input slot tile with the given rotation; a conveyor belt must feed its input side (opposite of `flow`)."
+        };
     }
 
     private static object PlaceIslands(JObject p)
