@@ -56,17 +56,21 @@ public class BridgePump : MonoBehaviour
 
         T result = default;
         Exception error = null;
+        int claimed = 0; // whoever sets it first wins: the main thread runs the call, or the timeout cancels it
         using (var done = new ManualResetEventSlim(false))
         {
             Queue.Enqueue(() =>
             {
+                if (Interlocked.Exchange(ref claimed, 1) != 0) return;
                 try { result = func(); }
                 catch (Exception ex) { error = ex; }
                 finally { done.Set(); }
             });
             if (!done.Wait(timeoutMs))
             {
-                throw new TimeoutException("game_main_thread_timeout");
+                if (Interlocked.Exchange(ref claimed, 1) == 0) throw new TimeoutException("game_main_thread_timeout");
+                // already running: wait for the real outcome instead of reporting a failure that still takes effect
+                done.Wait();
             }
         }
         if (error != null)

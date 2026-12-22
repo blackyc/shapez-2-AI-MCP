@@ -43,6 +43,7 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(wv.rotate_direction("E", 1), "S")
         self.assertEqual(wv.rotate_direction("W", 1), "N")
         self.assertEqual(wv.rotate_direction("N", 2), "S")
+        self.assertEqual(wv.rotate_direction("East", 1), "S")  # the bridge sends full names
         self.assertEqual(wv.rotate_direction("Up", 2), "Up")
         self.assertEqual(wv.rotate_direction("Down", 3), "Down")
 

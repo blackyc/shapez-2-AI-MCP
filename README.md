@@ -68,7 +68,7 @@ Shapez2AIBridge (游戏内 mod 0.0.2)     ← 仅监听 127.0.0.1
 | 工具 | 作用 | 主要参数 |
 | --- | --- | --- |
 | `shapez2_status` | 桥接在线、主线程泵就绪、`hud` 状态（ai_paused / client_connected / client / tool_calls / last_action） | — |
-| `set_ai_paused` | 与 HUD `暂停 AI/恢复 AI` 按钮等价；暂停时写工具返回 `AI_PAUSED` | `paused` |
+| `set_ai_paused` | 与 HUD `暂停 AI` 按钮等价；暂停时写工具返回 `AI_PAUSED`，只有玩家能在 HUD 恢复（传 false 返回 `PLAYER_ONLY`） | `paused` |
 | `get_game_state` | 实时快照：暂停/倍速、镜头、计数、研究里程碑 + 玩家等级目标 + Hub 库存、岛屿、建筑 | `include_buildings`(true) `include_islands`(true) `max_buildings`(500) |
 | `get_goals` | 目标与进度：研究里程碑各线成本/已存、Hub 库存、玩家等级目标、已解锁研究、线性升级等级 | — |
 | `list_buildings` | 按坐标盒/层/定义子串/岛屿过滤建筑 | `x y z radius definition island limit` |
@@ -79,16 +79,16 @@ Shapez2AIBridge (游戏内 mod 0.0.2)     ← 仅监听 127.0.0.1
 | `get_resources` | 扫描并列出地图上的形状/流体资源矿脉：形状码或流体名+颜色码、规模（区块数）、中心区块/瓦片坐标、边界、全部矿脉区块；按距中心排序 | `x y`(全局区块坐标) `radius_superchunks`(0..3, 默认1) `limit` |
 | `get_island_catalog` | 全部岛屿（平台）定义按组列出：id、占用区块 footprint、尺寸、区块成本 | — |
 | `get_island_tiles` | 某岛屿各层可建瓦片 ASCII 图（`#` 可建空位、`n` notch 瓦片（多数建筑不可放）、`B` 已占、`.` 不可建、空格非岛屿） | `island_id layers` |
-| `place_islands` | 批量放置岛屿/平台（走游戏 `ActionModifyIsland`，自动防重叠，`force` 时跳过解锁/成本校验） | `items[{chunk_x,chunk_y,z?,rotation?,definition,force?}] force`(true) |
-| `delete_islands` | 按岛屿 id 批量删除岛屿（连同岛上建筑，一次游戏动作） | `ids[] force`(true) |
+| `place_islands` | 批量放置岛屿/平台（走游戏 `ActionModifyIsland`，自动防重叠，`force` 时跳过解锁/成本校验） | `items[{chunk_x,chunk_y,z?,rotation?,definition,force?}] force`(false) |
+| `delete_islands` | 按岛屿 id 批量删除岛屿（连同岛上建筑，一次游戏动作） | `ids[] force`(false) |
 | `analyze_shape` | **本地工具**（不访问游戏）：解码形状码为逐层逐象限（TR/BR/BL/TL）的形状/颜色，支持 `rotate=cw||ccw||180` 返回旋转后形状码 | `shape rotate` |
-| `place_buildings` | 批量放置（走游戏 `ActionModifyBuildings`），逐项返回结果 | `items[{x,y,z?,rotation?,definition,force?}] force`(true) |
-| `delete_buildings` | 按坐标 `items[{x,y,z?}]` 或建筑 `ids[]` 批量删除 | `items ids force`(true) |
+| `place_buildings` | 批量放置（走游戏 `ActionModifyBuildings`），逐项返回结果 | `items[{x,y,z?,rotation?,definition,force?}] force`(false) |
+| `delete_buildings` | 按坐标 `items[{x,y,z?}]` 或建筑 `ids[]` 批量删除 | `items ids force`(false) |
 | `set_simulation_speed` | 暂停/恢复/调速（0..25） | `paused speed` |
 | `set_camera` | 移动/缩放/旋转镜头（`x`+`y` 为全局瓦片坐标、`zoom` 10..4000、`rotation`、`building_layer`、`island_layer`）；只改视角，暂停时也可用 | `x y zoom rotation building_layer island_layer` |
 | `undo` | 撤销上一步建筑操作（与游戏 Ctrl+Z 同一撤销栈，下一 tick 生效）；暂停时返回 `AI_PAUSED` | — |
 | `redo` | 重做上一步已撤销操作（同一重做栈，下一 tick 生效）；暂停时返回 `AI_PAUSED` | — |
-| `capture_screenshot` | 截取当前画面（含 HUD）为 PNG，返回路径（**最后手段**，优先文本工具） | `path` |
+| `capture_screenshot` | 截取当前画面（含 HUD）为 PNG，返回路径（**最后手段**，优先文本工具）；保存位置固定 | — |
 | `render_map` | **本地编排**：区域的 ASCII 文本视图（岛屿地形 `#`/`n`/`.`/空格 + 每建筑定义一个字形 + 图例 + 建筑列表含旋转），替代截图 | `island_id` 或 `x0 y0 x1 y1`，`z`(0) `max_cells`(20000) |
 | `check_connections` | **本地编排**：范围内建筑连接口审计（匹配的连接 + 未匹配连接口及原因 `empty_tile` / `no_facing_connector` / `medium_mismatch` / `flow_conflict` …） | `island_id` 或 `x0 y0 x1 y1`，`z` |
 | `trace_flow` | **本地编排**：从 (x,y,z) 建筑出发沿 输出→输入 连接追踪流路，报告每条路径终点（`empty_tile` / `terminal_no_output` / `loop` / `max_steps`） | `x y z max_steps`(200) |
@@ -96,6 +96,8 @@ Shapez2AIBridge (游戏内 mod 0.0.2)     ← 仅监听 127.0.0.1
 | `get_design` | **本地工具**：读取单个设计（meta、layout、校验问题、默认附 ASCII 预览） | `id render`(true) |
 | `export_design` | **本地编排**：把实时区域内建筑导出为设计（坐标为最小角归零；`anchor_world` 记原始位置） | `id island_id` 或 `x0 y0 x1 y1`，`title category description tags z overwrite` |
 | `place_design` | **本地编排**：按锚点+旋转放置设计；先预检（地形/占用/可建/层）再调 `place_buildings`；`dry_run` 默认 true 只报告，有冲突时 `dry_run=false` 返回 `CONFLICT` 且不放置任何建筑 | `id x y z rotation dry_run force` |
+
+**默认只读**：写工具（放置/删除/调速/撤销/重做/存档）返回 `READ_ONLY`。要允许写入，在 mod DLL 同目录的 `bridge_config.json` 写 `{"allow_writes": true}`（或设环境变量 `SHAPEZ2_AI_ALLOW_WRITES=1`）并重启游戏。
 
 约定：
 - 坐标：全局瓦片坐标 `(x, y, z)`，`z` 为建筑层（0 起）；1 区块 = 20×20 瓦片。
@@ -115,7 +117,7 @@ Shapez2AIBridge (游戏内 mod 0.0.2)     ← 仅监听 127.0.0.1
 curl.exe -s http://127.0.0.1:8765/api/rpc -H "Content-Type: application/json" -d "{\"action\":\"hud_status\",\"params\":{}}"
 ```
 
-错误码：`BRIDGE_DOWN`(MCP 侧) `TIMEOUT` `GAME_NOT_READY` `NO_SESSION` `AI_PAUSED` `UNKNOWN_ACTION` `MISSING_PARAM` `NOT_FOUND` `INTERNAL`；MCP 侧文本/设计工具另有 `INVALID_ARGS` `INVALID_DESIGN` `CONFLICT` `EXISTS` `BAD_DESIGN`。
+错误码：`BRIDGE_DOWN`(MCP 侧) `FORBIDDEN`(网页来源) `BAD_CONTENT_TYPE` `READ_ONLY` `PLAYER_ONLY` `INVALID_PARAM` `STILL_RUNNING` `TIMEOUT`(已取消) `GAME_NOT_READY` `NO_SESSION` `AI_PAUSED` `UNKNOWN_ACTION` `MISSING_PARAM` `NOT_FOUND` `INTERNAL`；MCP 侧文本/设计工具另有 `INVALID_ARGS` `INVALID_DESIGN` `CONFLICT` `EXISTS` `BAD_DESIGN`。
 
 ## 从源码构建
 
@@ -157,7 +159,7 @@ python tools\validate_designs.py              # 校验 knowledge/designs/
 - HUD 的拖动与折叠为指针交互，逻辑已实现但未做自动化点击测试（位置/折叠已用 `PlayerPrefs` 持久化）；窗口分辨率变化时按 `height/1080` 缩放并自动夹回屏幕内。
 - 未实现：原生蓝图字符串导入导出、存档读写（设计库为 JSON 布局，见 `knowledge/designs/`）；`undo`/`redo` 对 `force` 回退路径的岛屿放置不入撤销栈（正常路径入栈）。`undo`/`redo` 为调度式（下一 tick 生效），返回的 `can_undo/can_redo` 是调度前的栈状态；`set_camera` 以整瓦片坐标定位（世界坐标由 `GlobalTileCoordinate.ToCenter_W()` 换算）。
 - mod 通过反射读游戏私有字段，游戏大版本更新后字段名可能变化；`GameVersionSupportRange` 限定 `>=1.3.0`。
-- 只监听 `127.0.0.1`、无鉴权（本机任意进程可调用，等同本地作弊工具）；`DisablesAchievements=true`。
+- 只监听 `127.0.0.1`、拒绝网页来源的请求，但无鉴权（本机任意进程可调用）；`DisablesAchievements=true`。
 - `place_buildings` 逐项执行，建筑配置使用 `definition.CreateConfiguration()` 默认值。
 - 二代知识库目前有 `catalog/`（实机导出）与 `designs/`（`straight-belt-3` 示例，`verified_in_game:false` 未经实机确认）；`blueprints/` 留待后续按 `knowledge/README.md` 约定沉淀，严禁引用一代资产。
 - 新增的 7 个文本/设计工具全部在 MCP 侧编排（复用既有 HTTP RPC），mod 与 HTTP RPC 列表未变；多格建筑的本地 offset 旋转假设“绕原点顺时针旋转、以锚点瓦片为轴”，游戏未运行时无法实机复核。

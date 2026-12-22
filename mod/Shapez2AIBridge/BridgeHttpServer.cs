@@ -109,6 +109,7 @@ public class BridgeHttpServer
 
     private string Route(HttpRequest req)
     {
+        RejectBrowserRequest(req);
         string path = req.Path.TrimEnd('/');
         if (path.Length == 0) path = "/";
 
@@ -171,6 +172,24 @@ public class BridgeHttpServer
         }
 
         throw new BridgeRequestException("NOT_FOUND", "unknown endpoint " + req.Method + " " + req.Path);
+    }
+
+    /// <summary>
+    /// Web pages can reach loopback ports. Browsers add Origin to cross-site POSTs, a rebound DNS name shows up in
+    /// Host, and a JSON content type forces a CORS preflight that this server never approves.
+    /// </summary>
+    private void RejectBrowserRequest(HttpRequest req)
+    {
+        req.Headers.TryGetValue("Host", out string host);
+        if (req.Headers.ContainsKey("Origin") || (host != "127.0.0.1:" + _port && host != "localhost:" + _port))
+        {
+            throw new BridgeRequestException("FORBIDDEN", "requests from web pages are not allowed");
+        }
+        req.Headers.TryGetValue("Content-Type", out string contentType);
+        if (req.Method == "POST" && (contentType ?? "").Split(';')[0].Trim().ToLowerInvariant() != "application/json")
+        {
+            throw new BridgeRequestException("BAD_CONTENT_TYPE", "Content-Type must be application/json");
+        }
     }
 
     private static string ErrorJson(string code, string message)
@@ -253,6 +272,7 @@ public class BridgeHttpServer
         {
             Method = requestLine[0].ToUpperInvariant(),
             Path = requestLine[1],
+            Headers = headers,
             Body = Encoding.UTF8.GetString(bodyBytes.ToArray())
         };
     }
@@ -273,6 +293,7 @@ public class BridgeHttpServer
     {
         public string Method;
         public string Path;
+        public Dictionary<string, string> Headers;
         public string Body;
     }
 
