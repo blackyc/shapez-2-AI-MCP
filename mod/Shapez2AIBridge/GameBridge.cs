@@ -59,6 +59,7 @@ public static class GameBridge
         public string Action;
         public volatile string Response;
         public volatile bool Finished;
+        public int Claimed; // set once, by the game running the job or by the timeout cancelling it
         public readonly System.Threading.ManualResetEventSlim Done = new System.Threading.ManualResetEventSlim(false);
     }
 
@@ -140,7 +141,11 @@ public static class GameBridge
     private static string BeginScheduledRpc(string key, JObject p)
     {
         GameSessionOrchestrator session = RequireSession();
-        if (IsWriteAction(key)) EnsureNotPaused();
+        if (IsWriteAction(key))
+        {
+            EnsureWritesAllowed();
+            EnsureNotPaused();
+        }
         IMapModel map = Field<IMapModel>(session, "MapModel");
         Player player = session.LocalPlayer;
         PlayerActionManager actions = Field<PlayerActionManager>(session, "PlayerActions");
@@ -163,6 +168,7 @@ public static class GameBridge
         BridgeState.RecordRpc(key);
         var bridgeAction = new BridgeAction(map, player, () =>
         {
+            if (System.Threading.Interlocked.Exchange(ref job.Claimed, 1) != 0) return;
             string response;
             try
             {
@@ -247,7 +253,12 @@ public static class GameBridge
         }
         if (!done)
         {
-            return Error("TIMEOUT", "the game did not run scheduled action '" + job.Action + "' within " + timeoutMs + "ms (is the game window frozen or minimizing?)");
+            if (System.Threading.Interlocked.Exchange(ref job.Claimed, 1) != 0)
+            {
+                return Error("STILL_RUNNING", "action '" + job.Action + "' started but has not finished; do not repeat it, check the game state first (job_id=" + jobId + ")");
+            }
+            RemoveJob(jobId);
+            return Error("TIMEOUT", "the game did not run scheduled action '" + job.Action + "' within " + timeoutMs + "ms, so it was cancelled (is the game window frozen or minimizing?)");
         }
         RemoveJob(jobId);
         return job.Response ?? Error("INTERNAL", "scheduled action '" + job.Action + "' finished without a response");
@@ -386,13 +397,9 @@ public static class GameBridge
 
     private static object Screenshot(JObject p)
     {
-        string path = p["path"]?.Value<string>();
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            path = System.IO.Path.Combine(UnityEngine.Application.persistentDataPath, "shapez2ai_screenshot.png");
-        }
-        string dir = System.IO.Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(dir) && !System.IO.Directory.Exists(dir)) System.IO.Directory.CreateDirectory(dir);
+        // Fixed path: the old file is deleted below, so a caller-supplied path could delete any file.
+        if (p["path"] != null) throw new RpcException("INVALID_PARAM", "'path' is not supported; the screenshot location is fixed");
+        string path = System.IO.Path.Combine(UnityEngine.Application.persistentDataPath, "shapez2ai_screenshot.png");
         if (System.IO.File.Exists(path)) System.IO.File.Delete(path);
         UnityEngine.ScreenCapture.CaptureScreenshot(path);
         return new Dictionary<string, object> { ["path"] = path, ["captured"] = true };
@@ -417,6 +424,10 @@ public static class GameBridge
         {
             throw new RpcException("MISSING_PARAM", "provide 'paused' (bool)");
         }
+        if (!paused.Value && BridgeState.AiPaused)
+        {
+            throw new RpcException("PLAYER_ONLY", "only the player can resume, with [恢复 AI] in the in-game HUD");
+        }
         BridgeState.AiPaused = paused.Value;
         return new Dictionary<string, object> { ["ai_paused"] = BridgeState.AiPaused };
     }
@@ -426,6 +437,7 @@ public static class GameBridge
         return new Dictionary<string, object>
         {
             ["ai_paused"] = BridgeState.AiPaused,
+            ["writes_allowed"] = BridgeState.AllowWrites,
             ["client_connected"] = BridgeState.ClientConnected,
             ["client"] = BridgeState.ClientName,
             ["ever_connected"] = BridgeState.EverConnected,
@@ -434,11 +446,19 @@ public static class GameBridge
         };
     }
 
+    private static void EnsureWritesAllowed()
+    {
+        if (!BridgeState.AllowWrites)
+        {
+            throw new RpcException("READ_ONLY", "the bridge is read-only. The player can allow changes with \"allow_writes\": true in bridge_config.json next to the mod DLL (or SHAPEZ2_AI_ALLOW_WRITES=1) and a game restart.");
+        }
+    }
+
     private static void EnsureNotPaused()
     {
         if (BridgeState.AiPaused)
         {
-            throw new RpcException("AI_PAUSED", "AI control is paused from the in-game Shapez AI HUD. Click [恢复 AI] in the HUD or call set_ai_paused with paused=false to resume.");
+            throw new RpcException("AI_PAUSED", "AI control is paused from the in-game Shapez AI HUD. Only the player can resume, with [恢复 AI] in the HUD.");
         }
     }
 
@@ -1019,7 +1039,7 @@ public static class GameBridge
         {
             throw new RpcException("MISSING_PARAM", "items[] is required: [{x,y,z?,rotation?,definition}]");
         }
-        bool defaultForce = p["force"]?.Value<bool?>() ?? true;
+        bool defaultForce = p["force"]?.Value<bool?>() ?? false;
 
         var results = new List<object>();
         int succeeded = 0;
@@ -1117,7 +1137,7 @@ public static class GameBridge
         Player player = session.LocalPlayer;
         PlayerActionManager actions = Field<PlayerActionManager>(session, "PlayerActions");
 
-        bool defaultForce = p["force"]?.Value<bool?>() ?? true;
+        bool defaultForce = p["force"]?.Value<bool?>() ?? false;
         var targets = new List<KeyValuePair<BuildingModel, bool>>();
         var results = new List<object>();
 
@@ -2195,7 +2215,7 @@ public static class GameBridge
         {
             throw new RpcException("MISSING_PARAM", "items[] is required: [{chunk_x, chunk_y, definition, rotation?, z?, force?}]");
         }
-        bool defaultForce = p["force"]?.Value<bool?>() ?? true;
+        bool defaultForce = p["force"]?.Value<bool?>() ?? false;
         IInteractionMode interactionMode = GetInteractionMode(actions);
 
         var results = new List<object>();
@@ -2319,7 +2339,7 @@ public static class GameBridge
         {
             throw new RpcException("MISSING_PARAM", "ids[] (island ids) is required");
         }
-        bool force = p["force"]?.Value<bool?>() ?? true;
+        bool force = p["force"]?.Value<bool?>() ?? false;
         IInteractionMode interactionMode = GetInteractionMode(actions);
 
         var results = new List<object>();

@@ -4,6 +4,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -93,6 +94,18 @@ class McpServerTests(unittest.TestCase):
         self.assertEqual(resp["result"]["protocolVersion"], "2025-03-26")
         self.assertIn("tools", resp["result"]["capabilities"])
         self.assertEqual(resp["result"]["serverInfo"]["name"], "shapez2-ai")
+
+    def test_stdio_is_utf8(self):
+        request = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
+        env = dict(os.environ, SHAPEZ2_BRIDGE_URL="http://127.0.0.1:1", PYTHONUTF8="0")
+        done = subprocess.run([sys.executable, mcp_server.__file__], input=(json.dumps(request) + "\n").encode("utf-8"),
+                              stdout=subprocess.PIPE, env=env, timeout=30, check=True)
+        self.assertIn("恢复 AI", done.stdout.decode("utf-8"))
+
+    def test_screenshot_rejects_path(self):
+        result = mcp_server.call_tool("capture_screenshot", {"path": "C:/x.png"})
+        self.assertEqual(json.loads(result["content"][0]["text"])["error"]["code"], "INVALID_ARGS")
+        self.assertEqual(STATE.calls, [])
 
     def test_notification_has_no_response(self):
         self.assertIsNone(mcp_server.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"}))
@@ -560,7 +573,7 @@ class McpServerTests(unittest.TestCase):
         placed = [c for c in STATE.calls if c["body"]["action"] == "place_buildings"]
         self.assertEqual(len(placed), 1)
         self.assertEqual(len(placed[0]["body"]["params"]["items"]), 2)
-        self.assertEqual(placed[0]["body"]["params"]["force"], True)
+        self.assertEqual(placed[0]["body"]["params"]["force"], False)
         STATE.overrides["island_tiles"] = {"ok": True, "result": {"layers": [{
             "layer": 0, "x0": 0, "y0": 0, "width": 6, "height": 4, "rows": ["..####"] + ["######"] * 3}]}}
         blocked = mcp_server.call_tool("place_design", {"id": "pair", "x": 0, "y": 0, "dry_run": False})

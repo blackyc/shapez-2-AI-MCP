@@ -8,6 +8,7 @@ public static class BridgeState
 {
     /// <summary>Whether AI writes (place/delete/speed) are paused from the in-game HUD.</summary>
     private static volatile bool _aiPaused;
+    private static volatile bool _allowWrites;
     private static long _lastHeartbeatTicksUtc;
     private static long _lastRpcTicksUtc;
     private static volatile string _clientName = "";
@@ -21,6 +22,13 @@ public static class BridgeState
     {
         get { return _aiPaused; }
         set { _aiPaused = value; }
+    }
+
+    /// <summary>Set once at startup from the player's config; no RPC can change it.</summary>
+    public static bool AllowWrites
+    {
+        get { return _allowWrites; }
+        set { _allowWrites = value; }
     }
 
     public static string ClientName

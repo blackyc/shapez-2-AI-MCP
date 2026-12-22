@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using Game.Core.Modding;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
 
 /// <summary>
@@ -28,10 +29,11 @@ public class AIBridgeMod : IMod
             _pumpObject.AddComponent<BridgePump>();
             _pumpObject.AddComponent<AIBridgeHud>();
 
+            BridgeState.AllowWrites = ResolveAllowWrites();
             int port = ResolvePort();
             _server = new BridgeHttpServer(port);
             _server.Start();
-            Info("bridge listening on http://127.0.0.1:" + port);
+            Info("bridge listening on http://127.0.0.1:" + port + (BridgeState.AllowWrites ? " (writes allowed)" : " (read-only)"));
         }
         catch (Exception ex)
         {
@@ -45,6 +47,25 @@ public class AIBridgeMod : IMod
         try { if (_pumpObject != null) UnityEngine.Object.Destroy(_pumpObject); } catch { }
         _server = null;
         _pumpObject = null;
+    }
+
+    /// <summary>Read-only unless the player opts in; any unreadable setting stays read-only.</summary>
+    private bool ResolveAllowWrites()
+    {
+        string env = Environment.GetEnvironmentVariable("SHAPEZ2_AI_ALLOW_WRITES");
+        if (!string.IsNullOrWhiteSpace(env)) return env.Trim() == "1";
+
+        try
+        {
+            string dir = Path.GetDirectoryName(typeof(AIBridgeMod).Assembly.Location);
+            string cfg = Path.Combine(dir ?? ".", "bridge_config.json");
+            return File.Exists(cfg) && (JObject.Parse(File.ReadAllText(cfg))["allow_writes"]?.Value<bool?>() ?? false);
+        }
+        catch (Exception ex)
+        {
+            Error("cannot read allow_writes from bridge_config.json, staying read-only: " + ex.Message);
+            return false;
+        }
     }
 
     private int ResolvePort()

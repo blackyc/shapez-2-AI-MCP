@@ -123,11 +123,11 @@ TOOLS: List[Dict[str, Any]] = [
     ),
     _tool(
         "set_ai_paused",
-        "Pause or resume AI control, same toggle as the [暂停 AI]/[恢复 AI] button in the in-game HUD. While paused, "
+        "Pause AI control, like the [暂停 AI] button in the in-game HUD. While paused, "
         "write tools (place_buildings, delete_buildings, set_simulation_speed) are rejected with AI_PAUSED; read tools "
-        "still work. paused=true pauses, paused=false resumes.",
+        "still work. Only the player can resume, with [恢复 AI] in the HUD (paused=false fails with PLAYER_ONLY).",
         {
-            "paused": {"type": "boolean", "description": "True to pause AI writes (HUD shows 恢复 AI), false to resume."},
+            "paused": {"type": "boolean", "description": "True to pause AI writes (HUD shows 恢复 AI)."},
         },
         ["paused"],
     ),
@@ -276,7 +276,7 @@ TOOLS: List[Dict[str, Any]] = [
         "Place one or more islands (platforms) on the map through the game's own island placement action. Positions are "
         "global CHUNK coordinates (chunk_x, chunk_y, z = island layer, default 0) and must not overlap any existing island "
         "chunk. `definition` is an island definition id from get_island_catalog. rotation: 0..3 (0 = no rotation). "
-        "force=true (default) bypasses unlock/cost checks and retries directly if the normal placement is rejected. "
+        "force=true bypasses unlock/cost checks and retries directly if the normal placement is rejected; that retry cannot be undone. "
         "Returns per-item ok/error and the created island (id, bounds, definition).",
         {
             "items": {
@@ -294,7 +294,7 @@ TOOLS: List[Dict[str, Any]] = [
                     "required": ["chunk_x", "chunk_y", "definition"],
                 },
             },
-            "force": {"type": "boolean", "description": "Bypass unlock/cost checks (default true)."},
+            "force": {"type": "boolean", "description": "Bypass unlock/cost checks (default false)."},
         },
         ["items"],
     ),
@@ -304,7 +304,7 @@ TOOLS: List[Dict[str, Any]] = [
         "Returns deleted/requested counts and per-target results. Use get_game_state.islands[].id for ids.",
         {
             "ids": {"type": "array", "items": {"type": "string"}, "description": "Island ids to delete."},
-            "force": {"type": "boolean", "description": "Bypass delete restrictions if the normal action is rejected (default true)."},
+            "force": {"type": "boolean", "description": "Bypass delete restrictions if the normal action is rejected; cannot be undone (default false)."},
         },
         ["ids"],
     ),
@@ -325,7 +325,7 @@ TOOLS: List[Dict[str, Any]] = [
         "place_buildings",
         "Place one or more buildings atomically through the game's own placement action system. Items are processed in order; "
         "positions are global tile coordinates on top of an existing island. rotation: 0=East, 1=South, 2=West, 3=North. "
-        "`definition` accepts a definition id or a group id (e.g. 'BeltDefaultVariant'). force=true (default) bypasses research "
+        "`definition` accepts a definition id or a group id (e.g. 'BeltDefaultVariant'). force=true bypasses research "
         "unlock checks but still requires a valid, empty island tile. Returns per-item ok/error and the created building.",
         {
             "items": {
@@ -343,7 +343,7 @@ TOOLS: List[Dict[str, Any]] = [
                     "required": ["x", "y", "definition"],
                 },
             },
-            "force": {"type": "boolean", "description": "Bypass research unlock checks (default true)."},
+            "force": {"type": "boolean", "description": "Bypass research unlock checks (default false)."},
         },
         ["items"],
     ),
@@ -365,7 +365,7 @@ TOOLS: List[Dict[str, Any]] = [
                 },
             },
             "ids": {"type": "array", "items": {"type": "string"}},
-            "force": {"type": "boolean", "description": "Bypass delete restrictions (default true)."},
+            "force": {"type": "boolean", "description": "Bypass delete restrictions (default false)."},
         },
     ),
     _tool(
@@ -409,7 +409,6 @@ TOOLS: List[Dict[str, Any]] = [
         "trace_flow, get_island_tiles and get_game_state - screenshots are hard to read and should only confirm a visual suspicion). "
         "Returns the absolute file path; the file is written at the end of the current frame.",
         {
-            "path": {"type": "string", "description": "Optional absolute PNG path. Defaults to <game persistent data>/shapez2ai_screenshot.png."},
         },
     ),
     _tool(
@@ -504,7 +503,7 @@ TOOLS: List[Dict[str, Any]] = [
             "z": {"type": "integer", "description": "Anchor layer (default 0)."},
             "rotation": {"type": "integer", "description": "Clockwise rotation 0..3 (default 0)."},
             "dry_run": {"type": "boolean", "description": "Preflight only (default true)."},
-            "force": {"type": "boolean", "description": "Passed to place_buildings (default true)."},
+            "force": {"type": "boolean", "description": "Passed to place_buildings (default false)."},
         },
         required=["id", "x", "y"],
     ),
@@ -553,7 +552,7 @@ TOOL_ARG_KEYS = {
     "delete_buildings": ["items", "ids", "force"],
     "set_simulation_speed": ["paused", "speed"],
     "set_camera": ["x", "y", "zoom", "rotation", "building_layer", "island_layer"],
-    "capture_screenshot": ["path"],
+    "capture_screenshot": [],
     "analyze_shape": ["shape", "rotate"],
     "render_map": ["island_id", "x0", "y0", "x1", "y1", "z", "max_cells"],
     "check_connections": ["island_id", "x0", "y0", "x1", "y1", "z"],
@@ -1124,8 +1123,7 @@ def _call_place_design(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         return _tool_error("INVALID_ARGS", "rotation must be 0..3 (0=E,1=S,2=W,3=N clockwise)")
     dry_run = args.get("dry_run", True)
     dry_run = True if dry_run is None else bool(dry_run)
-    force = args.get("force", True)
-    force = True if force is None else bool(force)
+    force = bool(args.get("force", False))
     try:
         loaded = designs.load_design(DESIGNS_DIR, design_id)
     except designs.DesignError as exc:
@@ -1385,7 +1383,8 @@ def handle_message(message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                     "g=green, b=blue, y=yellow, c=cyan, m=magenta, w=white, k=black). All tools return JSON text. An in-game HUD "
                     "(draggable, collapsible, top-center by default) shows the AI connection state: green dot = this server is sending "
                     "heartbeats, red = not connected, amber = paused. The player can press [暂停 AI]/[恢复 AI] in the HUD; while paused "
-                    "every write tool fails with error code AI_PAUSED until set_ai_paused(false) or the player resumes."
+                    "every write tool fails with error code AI_PAUSED until the player resumes. "
+                    "The bridge is read-only by default: write tools then fail with READ_ONLY, which only the player can change."
                 ),
             },
         )
@@ -1459,4 +1458,7 @@ def _serve_loop(stdin, stdout) -> None:
 
 
 if __name__ == "__main__":
+    # MCP stdio is UTF-8; Windows pipes default to the ANSI code page.
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
     serve()

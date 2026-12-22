@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 DIR_NAMES = ("E", "S", "W", "N")
 DIR_VECTORS = {"E": (1, 0), "S": (0, 1), "W": (-1, 0), "N": (0, -1)}
 DIR_ARROWS = {"E": ">", "S": "v", "W": "<", "N": "^"}
+BRIDGE_DIR_NAMES = {"East": "E", "South": "S", "West": "W", "North": "N"}
 OPPOSITE = {"E": "W", "W": "E", "S": "N", "N": "S", "Up": "Down", "Down": "Up"}
 
 RESERVED_GLYPHS = set(" #n.B")
@@ -66,6 +67,7 @@ def rotate_offset(x: Any, y: Any, rotation: Any) -> Tuple[int, int]:
 
 def rotate_direction(direction: Any, rotation: Any) -> str:
     """E/S/W/N turn clockwise; Up/Down (vertical connectors) stay unchanged."""
+    direction = BRIDGE_DIR_NAMES.get(direction, direction)
     if direction in DIR_NAMES:
         return DIR_NAMES[(DIR_NAMES.index(direction) + normalize_rotation(rotation)) % 4]
     return "" if direction is None else str(direction)
