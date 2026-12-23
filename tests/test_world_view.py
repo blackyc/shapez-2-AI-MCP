@@ -46,6 +46,28 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(wv.rotate_direction("Up", 2), "Up")
         self.assertEqual(wv.rotate_direction("Down", 3), "Down")
 
+    def test_long_direction_names_from_live_bridge_are_normalised(self):
+        # the live bridge emits "East"/"South"/"West"/"North" in building_info; rotation and
+        # matching must still work (regression: check_connections silently saw rotation 0)
+        self.assertEqual(wv.normalize_direction("East"), "E")
+        self.assertEqual(wv.normalize_direction("west"), "W")
+        self.assertEqual(wv.normalize_direction("Up"), "Up")
+        self.assertEqual(wv.rotate_direction("West", 2), "E")
+        self.assertEqual(wv.rotate_direction("South", 3), "E")
+        belt = {"id": "1", "definition": "BeltDefaultLeftInternalVariant", "x": 5, "y": 5, "z": 0, "rotation": 2}
+        info = {"tiles": [{"x": 0, "y": 0}], "connectors": [
+            {"x": 0, "y": 0, "z": 0, "direction": "West", "kind": "item_in"},
+            {"x": 0, "y": 0, "z": 0, "direction": "North", "kind": "item_out"},
+        ]}
+        conns = wv.world_connectors(belt, info["connectors"])
+        self.assertEqual([(c["direction"], c["kind"]) for c in conns], [("E", "item_in"), ("S", "item_out")])
+        sink = {"id": "2", "definition": "SinkVariant", "x": 5, "y": 6, "z": 0, "rotation": 0}
+        infos = {"BeltDefaultLeftInternalVariant": info, "SinkVariant": {"tiles": [{"x": 0, "y": 0}], "connectors": [
+            {"x": 0, "y": 0, "z": 0, "direction": "North", "kind": "item_in"}]}}
+        audit = wv.analyze_connections([belt, sink], infos)
+        self.assertEqual(audit["connection_count"], 1)
+        self.assertEqual(audit["unmatched_count"], 1)
+
     def test_opposite_and_kind_helpers(self):
         self.assertEqual(wv.opposite_direction("E"), "W")
         self.assertEqual(wv.opposite_direction("Up"), "Down")

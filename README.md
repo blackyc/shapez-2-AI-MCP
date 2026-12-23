@@ -50,7 +50,7 @@ Shapez2AIBridge (游戏内 mod 0.0.3)     ← 仅监听 127.0.0.1
 | `knowledge/` | **二代专用**知识库：`catalog/buildings.json|md|index.json`（实机导出）+ `designs/<id>/{design.json,layout.json}`（可复用设计，见 `knowledge/README.md`） |
 | `tools/export_catalog.py` | 从实机桥接导出建筑目录快照到 `knowledge/catalog/`（含 sha256 索引） |
 | `tools/validate_designs.py` | 校验 `knowledge/designs/` 下全部设计（`--root` 可改目录），退出码 1 表示有无效设计 |
-| `tests/` | 79 个单测：MCP 协议/工具映射/心跳/文本工具/设计工具（假桥）、文本世界模型（18）、设计库（11）、本地形状解析（9）、目录导出（4），不依赖游戏 |
+| `tests/` | 80 个单测：MCP 协议/工具映射/心跳/文本工具/设计工具（假桥）、文本世界模型（18）、设计库（11）、本地形状解析（9）、目录导出（4），不依赖游戏 |
 
 ## 快速开始
 
@@ -133,7 +133,7 @@ dotnet build -c Release            # 默认引用 E:\shapez 2\shapez 2_Data\Mana
 ## 测试与实机验证
 
 ```powershell
-python -m unittest discover -s tests -t .      # 79 tests OK
+python -m unittest discover -s tests -t .      # 80 tests OK
 python tools\validate_designs.py              # 校验 knowledge/designs/
 ```
 
@@ -169,6 +169,7 @@ python tools\validate_designs.py              # 校验 knowledge/designs/
   - 形状：矿机(0,18) → 空间带 (0,17)RightTurn → **(1,17)LeftTurn（原存档缺失，已补）** → (1,16..1)Forward → (1,0)LeftTurn → Hub 接收端 `(17,9)` rot2 → 传送带 → Painter `(8,10)` rot2（红液）→ 传送带 → 切割机 `(4,10)` rot2（副产物 `----CrCr` 进垃圾桶）→ 传送带 → Hub 发送端 `(-1,10)` rot2 → Hub。
   - 红液：流体矿机(35) → 空间管链 → Hub 西侧接收端 `(-38,8)` rot0 → 弯管 `(-37,8)W+S` → `(-37,9)N+S` → `(-37,10)N+E` → 主管线 → Painter。
   - 产出：`CrCrCrCr`（红圆）+ `CrCr----`（红半圆）持续入 Hub，25 倍速约 1 个/秒；`Milestone_FluidPainting` 开始累积（CrCr---- 33+/1250，CrCrCrCr 67/2000）。
+- **修复 `check_connections`/`trace_flow` 实机失效**：`building_info` 返回的方向是全名（`East/South/West/North`），而 `world_view` 原来只认短名（`E/S/W/N`），导致实机审计时旋转被忽略、所有连接都被判 `no_facing_connector`。新增 `normalize_direction` 在入口归一化（短名/全名都接受），Hub 审计恢复：99 连接 / 16 未匹配（端口外发等）；新增回归单测。
 - **`build_path`**（新增本地工具）：拐角旋转表用实机已验证的边（(9,9) Left rot2、(9,10) LeftMirrored rot1；(-37,8) PipeLeftMirrored rot0、(-37,9) Forward rot1、(-37,10) PipeLeft rot1）做单测；实机在 Hub 空白区铺设 8 格带（含 1 个拐角）全部成功并清理。
 - 调试脚本（不进版本库，位于 `.workbuddy/`）：`ui.py`（SendInput 键鼠）、`enter_game.py`（启动游戏 → 关掉「模组禁用成就」弹窗 → 主菜单「继续」→ 等会话就绪）。
 

@@ -20,6 +20,13 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 DIR_NAMES = ("E", "S", "W", "N")
+_DIR_ALIASES = {
+    "e": "E", "east": "E",
+    "s": "S", "south": "S",
+    "w": "W", "west": "W",
+    "n": "N", "north": "N",
+    "up": "Up", "down": "Down",
+}
 DIR_VECTORS = {"E": (1, 0), "S": (0, 1), "W": (-1, 0), "N": (0, -1)}
 DIR_ARROWS = {"E": ">", "S": "v", "W": "<", "N": "^"}
 OPPOSITE = {"E": "W", "W": "E", "S": "N", "N": "S", "Up": "Down", "Down": "Up"}
@@ -64,11 +71,23 @@ def rotate_offset(x: Any, y: Any, rotation: Any) -> Tuple[int, int]:
     return iy, -ix
 
 
+def normalize_direction(direction: Any) -> str:
+    """Accept short ('E','S','W','N','Up','Down') and long ('East','South','West','North') names.
+
+    The live bridge emits full names in building_info, while unit tests and the
+    world model use the short form; everything is normalised to the short form.
+    """
+    if not isinstance(direction, str):
+        return ""
+    return _DIR_ALIASES.get(direction.strip().lower(), "")
+
+
 def rotate_direction(direction: Any, rotation: Any) -> str:
     """E/S/W/N turn clockwise; Up/Down (vertical connectors) stay unchanged."""
-    if direction in DIR_NAMES:
-        return DIR_NAMES[(DIR_NAMES.index(direction) + normalize_rotation(rotation)) % 4]
-    return "" if direction is None else str(direction)
+    d = normalize_direction(direction)
+    if d in DIR_NAMES:
+        return DIR_NAMES[(DIR_NAMES.index(d) + normalize_rotation(rotation)) % 4]
+    return d
 
 
 def opposite_direction(direction: Any) -> str:
@@ -132,8 +151,8 @@ def world_connectors(building: Dict[str, Any], connectors: Optional[Sequence[Dic
     for idx, c in enumerate(connectors or []):
         if not isinstance(c, dict) or "error" in c:
             continue
-        direction, kind = c.get("direction"), c.get("kind")
-        if not isinstance(direction, str) or not direction or not isinstance(kind, str) or not kind:
+        direction, kind = normalize_direction(c.get("direction")), c.get("kind")
+        if not direction or not isinstance(kind, str) or not kind:
             continue
         lx, ly = c.get("x"), c.get("y")
         if lx is None or ly is None:
