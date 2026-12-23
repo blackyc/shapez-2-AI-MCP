@@ -7,6 +7,8 @@ using Game.Core.Blueprint;
 using Game.Core.Content.Buildings;
 using Game.Core.Map.Simulation;
 using Game.Core.Coordinates;
+using Game.Core.Belts.BeltPath;
+using Game.Content.Features.Fluids;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Unity.Mathematics;
@@ -336,6 +338,9 @@ public static class GameBridge
 
             case "extraction_spots":
                 return ExtractionSpots(p);
+
+            case "flow_probe":
+                return FlowProbe(p);
 
             case "place_islands":
                 EnsureNotPaused();
@@ -1902,12 +1907,14 @@ public static class GameBridge
 
         var connectors = new List<object>();
         var placement = new List<object>();
+        var dataTypes = new List<object>();
         try
         {
             foreach (object data in def.CustomData.All)
             {
                 if (data == null) continue;
                 string tn = data.GetType().Name;
+                dataTypes.Add(tn);
                 if (tn == "IslandConnectorData") ReadIslandConnectors(data, connectors);
                 else if (tn == "ExtraPlacementConnectorData") ReadIslandConnectors(data, placement);
             }
@@ -1928,6 +1935,7 @@ public static class GameBridge
             ["chunks"] = chunks,
             ["connectors"] = connectors,
             ["placement_connectors"] = placement,
+            ["custom_data_types"] = dataTypes,
             ["chunk_cost"] = chunkCost
         };
     }
@@ -2374,6 +2382,305 @@ public static class GameBridge
             ["requested"] = deletePayload.Count,
             ["results"] = results
         };
+    }
+
+    // ------------------------------------------------------------------ flow probe (live item / fluid content)
+
+    private sealed class ReferenceComparer : IEqualityComparer<object>
+    {
+        public static readonly ReferenceComparer Instance = new ReferenceComparer();
+        public new bool Equals(object x, object y) { return ReferenceEquals(x, y); }
+        public int GetHashCode(object obj) { return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj); }
+    }
+
+    private sealed class FlowAccumulator
+    {
+        private static readonly string[] BlockedTypeParts = { "Registry", "Definition", "Operation", "Cache", "Config", "Catalog", "Settings" };
+
+        public readonly List<string> Sequence = new List<string>();
+        public readonly Dictionary<string, int> Counts = new Dictionary<string, int>();
+        public readonly List<object> Fluids = new List<object>();
+        private readonly HashSet<object> _seen = new HashSet<object>(ReferenceComparer.Instance);
+        private readonly HashSet<string> _fluidKeys = new HashSet<string>();
+        private int _budget = 1500;
+
+        public int TotalItems
+        {
+            get { int n = 0; foreach (int c in Counts.Values) n += c; return n; }
+        }
+
+        public void AddItem(IBeltItem item)
+        {
+            if (item == null) return;
+            string s = null;
+            try { s = item.ToString(); } catch { }
+            if (string.IsNullOrEmpty(s)) s = "?";
+            Sequence.Add(s);
+            int c;
+            Counts.TryGetValue(s, out c);
+            Counts[s] = c + 1;
+        }
+
+        private void AddFluid(IFluidContainer container)
+        {
+            if (container == null) return;
+            string fluid = null;
+            float level = 0f;
+            float value = 0f;
+            float capacity = 0f;
+            try { IFluid f = container.Fluid; fluid = f == null ? null : f.ToString(); } catch { }
+            try { level = container.Level; } catch { }
+            try { value = container.Value.LitersApprox; } catch { }
+            try { capacity = container.Capacity.LitersApprox; } catch { }
+            int liters = (int)Math.Round(value);
+            int capLiters = (int)Math.Round(capacity);
+            int levelPermille = (int)Math.Round(level * 1000f);
+            string key = (fluid ?? "-") + "|" + levelPermille + "|" + liters + "|" + capLiters;
+            if (!_fluidKeys.Add(key)) return;
+            Fluids.Add(new Dictionary<string, object>
+            {
+                ["fluid"] = fluid,
+                ["level_pct"] = Math.Round(level * 100.0, 1),
+                ["liters"] = liters,
+                ["capacity_liters"] = capLiters
+            });
+        }
+
+        public void Walk(object obj, int depth)
+        {
+            if (obj == null || _budget <= 0) return;
+            Type t = obj.GetType();
+            if (t.IsPrimitive || t.IsEnum || obj is string || obj is decimal) return;
+            _budget--;
+
+            IBeltItem directItem = obj as IBeltItem;
+            if (directItem != null) { AddItem(directItem); return; }
+
+            IFluidContainer container = obj as IFluidContainer;
+            if (container != null) { AddFluid(container); return; }
+
+            FastBeltPathLaneState fastLane = obj as FastBeltPathLaneState;
+            if (fastLane != null)
+            {
+                if (!_seen.Add(obj)) return;
+                try
+                {
+                    var ring = fastLane.Items;
+                    if (ring != null)
+                    {
+                        int n = Math.Min(ring.Count, 256);
+                        for (int i = 0; i < n; i++)
+                        {
+                            try { AddItem(ring[i].Item); } catch { }
+                        }
+                    }
+                }
+                catch { }
+                return;
+            }
+
+            SingleItemLane singleLane = obj as SingleItemLane;
+            if (singleLane != null)
+            {
+                if (!_seen.Add(obj)) return;
+                object laneState = null;
+                try { laneState = ReadMember(obj, "State", 5); } catch { }
+                if (laneState != null && !_seen.Add(laneState)) return;
+                try { AddItem(singleLane.Item); } catch { }
+                return;
+            }
+
+            if (t.Name == "BeltLaneState")
+            {
+                if (!_seen.Add(obj)) return;
+                AddItem(ReadMember(obj, "Item", 2) as IBeltItem);
+                return;
+            }
+
+            if (!_seen.Add(obj)) return;
+            if (depth <= 0) return;
+
+            System.Collections.IEnumerable en = obj as System.Collections.IEnumerable;
+            if (en != null)
+            {
+                int n = 0;
+                try
+                {
+                    foreach (object child in en)
+                    {
+                        if (++n > 320) break;
+                        Walk(child, depth - 1);
+                        if (_budget <= 0) break;
+                    }
+                }
+                catch { }
+                return;
+            }
+
+            string asm = "";
+            try { asm = t.Assembly.GetName().Name ?? ""; } catch { }
+            if (!(asm.StartsWith("Game.", StringComparison.Ordinal) || asm == "SPZGameAssembly")) return;
+            string tn = t.Name;
+            for (int i = 0; i < BlockedTypeParts.Length; i++)
+            {
+                if (tn.IndexOf(BlockedTypeParts[i], StringComparison.Ordinal) >= 0) return;
+            }
+
+            for (Type cur = t; cur != null && cur != typeof(object); cur = cur.BaseType)
+            {
+                PropertyInfo[] props = null;
+                try { props = cur.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly); } catch { }
+                if (props == null) continue;
+                for (int i = 0; i < props.Length; i++)
+                {
+                    if (_budget <= 0) return;
+                    PropertyInfo prop = props[i];
+                    if (prop.GetIndexParameters().Length > 0) continue;
+                    MethodInfo getter = prop.GetGetMethod(true);
+                    if (getter == null || getter.IsStatic) continue;
+                    try { Walk(getter.Invoke(obj, null), depth - 1); } catch { }
+                }
+                FieldInfo[] fields = null;
+                try { fields = cur.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly); } catch { }
+                if (fields == null) continue;
+                for (int i = 0; i < fields.Length; i++)
+                {
+                    if (_budget <= 0) return;
+                    FieldInfo field = fields[i];
+                    if (field.IsStatic) continue;
+                    try { Walk(field.GetValue(obj), depth - 1); } catch { }
+                }
+            }
+        }
+    }
+
+    private static object ReadMember(object obj, string name, int maxLevels)
+    {
+        if (obj == null) return null;
+        Type t = obj.GetType();
+        for (int level = 0; level < maxLevels && t != null && t != typeof(object); level++, t = t.BaseType)
+        {
+            try
+            {
+                PropertyInfo p = t.GetProperty(name, InstanceFlags | BindingFlags.DeclaredOnly);
+                if (p != null && p.GetIndexParameters().Length == 0)
+                {
+                    MethodInfo getter = p.GetGetMethod(true);
+                    if (getter != null && !getter.IsStatic) return getter.Invoke(obj, null);
+                }
+            }
+            catch { }
+            try
+            {
+                FieldInfo f = t.GetField(name, InstanceFlags | BindingFlags.DeclaredOnly);
+                if (f != null && !f.IsStatic) return f.GetValue(obj);
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    private static object FlowProbe(JObject p)
+    {
+        GameSessionOrchestrator session = RequireSession();
+        IMapModel map = Field<IMapModel>(session, "MapModel");
+        var acc = new FlowAccumulator();
+        var result = new Dictionary<string, object>();
+        var simTypes = new List<object>();
+
+        int? tx = p["x"]?.Value<int?>();
+        int? ty = p["y"]?.Value<int?>();
+        int? cx = p["chunk_x"]?.Value<int?>();
+        int? cy = p["chunk_y"]?.Value<int?>();
+        int tzInt = p["z"]?.Value<int?>() ?? 0;
+        int czInt = p["chunk_z"]?.Value<int?>() ?? 0;
+        bool hasTile = tx.HasValue && ty.HasValue;
+        bool hasChunk = cx.HasValue && cy.HasValue;
+        if (!hasTile && !hasChunk) throw new RpcException("MISSING_PARAM", "provide x,y (global tile) and/or chunk_x,chunk_y");
+
+        if (hasTile)
+        {
+            int x = tx.Value, y = ty.Value;
+            short z = (short)tzInt;
+            var pos = new GlobalTileCoordinate(x, y, z);
+            result["x"] = x;
+            result["y"] = y;
+            result["z"] = tzInt;
+            if (!hasChunk)
+            {
+                GlobalChunkCoordinate cc = pos.ToChunkCoordinate();
+                cx = cc.x;
+                cy = cc.y;
+                czInt = cc.z;
+                hasChunk = true;
+            }
+            try
+            {
+                BuildingModel b;
+                if (map.TryGetBuilding(pos, out b) && b != null && b.Definition != null) result["building"] = BuildingToObj(b);
+            }
+            catch { }
+            try
+            {
+                ILocalizedTileSimulation ts;
+                if (map.Simulator.TryFindTileSimulation(pos, out ts) && ts != null)
+                {
+                    result["tile_sim_host"] = ts.GetType().Name;
+                    object sim = ts.Simulation;
+                    if (sim != null)
+                    {
+                        string simName = sim.GetType().Name;
+                        if (!simTypes.Contains(simName)) simTypes.Add(simName);
+                        try { acc.Walk(sim, 6); } catch { }
+                        try
+                        {
+                            PropertyInfo inner = sim.GetType().GetProperty("Simulation", InstanceFlags | BindingFlags.Public);
+                            if (inner != null)
+                            {
+                                object innerSim = inner.GetValue(sim);
+                                if (innerSim != null && !ReferenceEquals(innerSim, sim))
+                                {
+                                    string inn = innerSim.GetType().Name;
+                                    if (!simTypes.Contains(inn)) simTypes.Add(inn);
+                                    try { acc.Walk(innerSim, 6); } catch { }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch (Exception ex) { result["tile_sim_error"] = ex.GetType().Name + ": " + ex.Message; }
+        }
+
+        if (hasChunk)
+        {
+            int ccx = cx.Value, ccy = cy.Value;
+            result["chunk_x"] = ccx;
+            result["chunk_y"] = ccy;
+            result["chunk_z"] = czInt;
+            try
+            {
+                GlobalChunkCoordinate chunk = new GlobalChunkCoordinate(ccx, ccy, (short)czInt);
+                ILocalizedChunkSimulation cs;
+                if (map.Simulator.TryFindChunkSimulation(in chunk, out cs) && cs != null && cs.Simulation != null)
+                {
+                    string ctype = cs.Simulation.GetType().Name;
+                    if (!simTypes.Contains(ctype)) simTypes.Add(ctype);
+                    try { acc.Walk(cs.Simulation, 6); } catch { }
+                }
+            }
+            catch (Exception ex) { result["chunk_sim_error"] = ex.GetType().Name + ": " + ex.Message; }
+        }
+
+        result["sim_types"] = simTypes;
+        result["item_total"] = acc.TotalItems;
+        result["item_counts"] = acc.Counts;
+        var seq = new List<object>();
+        for (int i = 0; i < acc.Sequence.Count && i < 32; i++) seq.Add(acc.Sequence[i]);
+        result["items_sample"] = seq;
+        result["fluids"] = acc.Fluids;
+        return result;
     }
 
     // ------------------------------------------------------------------ helpers

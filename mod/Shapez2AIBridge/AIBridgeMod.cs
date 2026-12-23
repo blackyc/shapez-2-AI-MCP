@@ -11,7 +11,7 @@ using UnityEngine;
 /// </summary>
 public class AIBridgeMod : IMod
 {
-    public const string ModVersion = "0.0.2";
+    public const string ModVersion = "0.0.3";
     public const int DefaultPort = 8765;
 
     private readonly Core.Logging.ILogger _logger;

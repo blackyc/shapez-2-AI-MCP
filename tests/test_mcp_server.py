@@ -131,6 +131,7 @@ class McpServerTests(unittest.TestCase):
             "undo",
             "redo",
             "capture_screenshot",
+            "probe_flow",
             "render_map",
             "check_connections",
             "trace_flow",
@@ -265,6 +266,14 @@ class McpServerTests(unittest.TestCase):
         self.assertEqual(STATE.calls[-1]["body"], {"action": "save_game", "params": {}})
         mcp_server.call_tool("get_extraction_spots", {"island_id": "4"})
         self.assertEqual(STATE.calls[-1]["body"], {"action": "extraction_spots", "params": {"island_id": "4"}})
+
+    def test_probe_flow_maps_tile_and_chunk_params(self):
+        result = mcp_server.call_tool("probe_flow", {"x": 4, "y": 10, "z": 0})
+        self.assertFalse(result["isError"])
+        call = STATE.calls[-1]["body"]
+        self.assertEqual(call, {"action": "flow_probe", "params": {"x": 4, "y": 10, "z": 0}})
+        mcp_server.call_tool("probe_flow", {"chunk_x": 1, "chunk_y": 10})
+        self.assertEqual(STATE.calls[-1]["body"], {"action": "flow_probe", "params": {"chunk_x": 1, "chunk_y": 10}})
 
     def test_get_resources_forwards_scan_args(self):
         mcp_server.call_tool("get_resources", {"x": 3, "y": -2, "radius_superchunks": 2, "limit": 50})

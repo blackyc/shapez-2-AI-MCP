@@ -28,7 +28,7 @@ import designs
 import world_view
 
 SERVER_NAME = "shapez2-ai"
-SERVER_VERSION = "0.0.2"
+SERVER_VERSION = "0.0.3"
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 BRIDGE_URL = os.environ.get("SHAPEZ2_BRIDGE_URL", "http://127.0.0.1:8765").rstrip("/")
 HTTP_TIMEOUT = float(os.environ.get("SHAPEZ2_AI_TIMEOUT", "30"))
@@ -413,6 +413,24 @@ TOOLS: List[Dict[str, Any]] = [
         },
     ),
     _tool(
+        "probe_flow",
+        "LIVE transport probe: read what items / fluid are actually inside a building's simulation or a space-belt / space-pipe chunk. "
+        "Give x,y (global tile, optional z layer) for a building tile, chunk_x,chunk_y (optional chunk_z) for a space-path chunk, or both. "
+        "Returns sim_types (e.g. ExtractorSimulation, TopmostPainterSimulation, SpaceConveyorSimulation, ConveyorPathSimulation), "
+        "item_counts (shape hash -> count, e.g. 'CrCrCrCr'), item_total, items_sample (up to 32 in traversal order) and fluids "
+        "([{fluid, level_pct, liters, capacity_liters}]). Note: a belt tile reports the whole connected ConveyorPathSimulation, a chunk "
+        "reports the whole space-path segment. Use it to tell whether goods really move after placing buildings (producer jammed, belt "
+        "empty, painter out of fluid, wrong lane...) instead of guessing from static maps.",
+        {
+            "x": {"type": "integer", "description": "Global tile x (with y) of a building to probe."},
+            "y": {"type": "integer", "description": "Global tile y."},
+            "z": {"type": "integer", "description": "Building layer (default 0)."},
+            "chunk_x": {"type": "integer", "description": "Global chunk x (with chunk_y) of a space-belt/space-pipe chunk to probe."},
+            "chunk_y": {"type": "integer", "description": "Global chunk y."},
+            "chunk_z": {"type": "integer", "description": "Chunk layer (default 0)."},
+        },
+    ),
+    _tool(
         "render_map",
         "TEXT view of an area (replaces screenshots): ASCII rows built from island terrain ('#' buildable empty, 'n' notch, '.' valid not "
         "buildable, ' ' outside island) plus one glyph per building definition, with legend, building list (with rotation) and warnings. "
@@ -535,6 +553,7 @@ TOOL_ACTIONS = {
     "undo": "undo",
     "redo": "redo",
     "capture_screenshot": "screenshot",
+    "probe_flow": "flow_probe",
 }
 
 TOOL_ARG_KEYS = {
@@ -554,6 +573,7 @@ TOOL_ARG_KEYS = {
     "set_simulation_speed": ["paused", "speed"],
     "set_camera": ["x", "y", "zoom", "rotation", "building_layer", "island_layer"],
     "capture_screenshot": ["path"],
+    "probe_flow": ["x", "y", "z", "chunk_x", "chunk_y", "chunk_z"],
     "analyze_shape": ["shape", "rotate"],
     "render_map": ["island_id", "x0", "y0", "x1", "y1", "z", "max_cells"],
     "check_connections": ["island_id", "x0", "y0", "x1", "y1", "z"],
@@ -1374,6 +1394,8 @@ def handle_message(message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                     "render_map (ASCII view of an island/box at layer z: terrain # n . space + building glyphs with rotation arrows) -> "
                     "get_building_catalog + get_building_info (footprint/connectors/rotation) -> place_buildings / delete_buildings -> "
                     "check_connections (unmatched output connectors with reasons) and trace_flow (follow item flow from a tile) -> "
+                    "probe_flow (LIVE contents: items and fluid actually inside a building or a space-belt/pipe chunk; use it to confirm a line "
+                    "moves after you build it) -> "
                     "set_simulation_speed -> poll get_goals (hub stored shapes). Design library: list_designs / get_design (validate + "
                     "ASCII render) / place_design (dry_run default true, preflight against terrain then place_buildings) / export_design "
                     "(copy the live buildings in an island or box into knowledge/designs/<id>). Use analyze_shape to decode target shape "

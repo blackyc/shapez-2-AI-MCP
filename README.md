@@ -5,16 +5,16 @@
 
 - **作者 / Author**：blackyc
 - **许可 / License**：MIT（见 `LICENSE`）
-- **版本 / Version**：`0.0.2`（桥接 mod、MCP 服务器、manifest 统一版本号）
+- **版本 / Version**：`0.0.3`（桥接 mod、MCP 服务器、manifest 统一版本号）
 
 ```
 MCP Client (WorkBuddy / Cursor / Claude ...)
         │  stdio JSON-RPC (MCP) + 每 4s 一次 client_heartbeat
         ▼
-mcp_server.py                         ← 33 个 MCP 工具（含文本视图/设计库，少截图），纯标准库
+mcp_server.py                         ← 34 个 MCP 工具（含文本视图/设计库/流量探测，少截图），纯标准库
         │  HTTP POST http://127.0.0.1:8765/api/rpc
         ▼
-Shapez2AIBridge (游戏内 mod 0.0.2)     ← 仅监听 127.0.0.1
+Shapez2AIBridge (游戏内 mod 0.0.3)     ← 仅监听 127.0.0.1
         ├─ AIBridgeHud (OnGUI)        ← 游戏内 HUD：连接状态 / 暂停恢复 / FPS / 提示 / 拖动 / 折叠
         │       ▲ BridgeState（心跳、暂停、最近操作）
         └─ BridgePump.Update → 主线程队列 → 会话类 RPC 转成 PlayerAction 交给
@@ -28,7 +28,7 @@ Shapez2AIBridge (游戏内 mod 0.0.2)     ← 仅监听 127.0.0.1
 | 元素 | 表现 |
 | --- | --- |
 | 状态圆点 | 绿 = MCP 客户端在线（12s 内收到心跳）；红 = 未连接；琥珀 = 已暂停 |
-| 标题 | `SHAPEZ AI 2 v0.0.2` |
+| 标题 | `SHAPEZ AI 2 v0.0.3` |
 | 按钮 | 运行中显示 `暂停 AI`（紫）；暂停后显示 `恢复 AI`（琥珀）。暂停时 `place_buildings` / `delete_buildings` / `set_simulation_speed` 返回 `AI_PAUSED`，只读工具不受影响 |
 | 状态徽标 | `已连接` / `未连接` / `已暂停` |
 | FPS | 实时帧率（青色） |
@@ -50,7 +50,7 @@ Shapez2AIBridge (游戏内 mod 0.0.2)     ← 仅监听 127.0.0.1
 | `knowledge/` | **二代专用**知识库：`catalog/buildings.json|md|index.json`（实机导出）+ `designs/<id>/{design.json,layout.json}`（可复用设计，见 `knowledge/README.md`） |
 | `tools/export_catalog.py` | 从实机桥接导出建筑目录快照到 `knowledge/catalog/`（含 sha256 索引） |
 | `tools/validate_designs.py` | 校验 `knowledge/designs/` 下全部设计（`--root` 可改目录），退出码 1 表示有无效设计 |
-| `tests/` | 74 个单测：MCP 协议/工具映射/心跳/文本工具/设计工具（假桥）、文本世界模型（18）、设计库（11）、本地形状解析（9）、目录导出（4），不依赖游戏 |
+| `tests/` | 75 个单测：MCP 协议/工具映射/心跳/文本工具/设计工具（假桥）、文本世界模型（18）、设计库（11）、本地形状解析（9）、目录导出（4），不依赖游戏 |
 
 ## 快速开始
 
@@ -61,7 +61,7 @@ Shapez2AIBridge (游戏内 mod 0.0.2)     ← 仅监听 127.0.0.1
 
 环境变量：`SHAPEZ2_BRIDGE_URL`（默认 `http://127.0.0.1:8765`）、`SHAPEZ2_AI_TIMEOUT`（秒，默认 15）、`SHAPEZ2_AI_CLIENT`（HUD 显示的客户端名，默认 `MCP Client`）；mod 端口可用 `SHAPEZ2_AI_PORT` 或 DLL 同目录 `bridge_config.json`（`{"port": 8765}`）覆盖。
 
-## MCP 工具（33 个）
+## MCP 工具（34 个）
 
 **少截图优先**：先用 `render_map`（ASCII 地图）/ `get_island_tiles` / `check_connections` / `trace_flow` 看状态，`capture_screenshot` 只在需要确认纯视觉疑点时使用。
 
@@ -92,6 +92,7 @@ Shapez2AIBridge (游戏内 mod 0.0.2)     ← 仅监听 127.0.0.1
 | `render_map` | **本地编排**：区域的 ASCII 文本视图（岛屿地形 `#`/`n`/`.`/空格 + 每建筑定义一个字形 + 图例 + 建筑列表含旋转），替代截图 | `island_id` 或 `x0 y0 x1 y1`，`z`(0) `max_cells`(20000) |
 | `check_connections` | **本地编排**：范围内建筑连接口审计（匹配的连接 + 未匹配连接口及原因 `empty_tile` / `no_facing_connector` / `medium_mismatch` / `flow_conflict` …） | `island_id` 或 `x0 y0 x1 y1`，`z` |
 | `trace_flow` | **本地编排**：从 (x,y,z) 建筑出发沿 输出→输入 连接追踪流路，报告每条路径终点（`empty_tile` / `terminal_no_output` / `loop` / `max_steps`） | `x y z max_steps`(200) |
+| `probe_flow` | **实时流量探测**：读取建筑模拟或空间传送带/管道区块里实际存在的物品与流体：`sim_types`、`item_counts`（形状码→数量）、`item_total`、`items_sample`、`fluids[{fluid,level_pct,liters,capacity_liters}]`。用于确认产线真的在流动 / 定位堵塞（一条传送带返回整条连通 `ConveyorPathSimulation`） | `x y z` 或 `chunk_x chunk_y chunk_z` |
 | `list_designs` | **本地工具**：列出 `knowledge/designs/` 设计（可按分类/文本/tag 过滤） | `category query tag` |
 | `get_design` | **本地工具**：读取单个设计（meta、layout、校验问题、默认附 ASCII 预览） | `id render`(true) |
 | `export_design` | **本地编排**：把实时区域内建筑导出为设计（坐标为最小角归零；`anchor_world` 记原始位置） | `id island_id` 或 `x0 y0 x1 y1`，`title category description tags z overwrite` |
@@ -107,7 +108,7 @@ Shapez2AIBridge (游戏内 mod 0.0.2)     ← 仅监听 127.0.0.1
 ## HTTP RPC（调试直连）
 
 `POST /api/rpc`，body `{"action":"<name>","params":{...}}`，回复 `{"ok":true,"result":...}` 或 `{"ok":false,"error":{"code","message"}}`。
-动作：`ping` `client_heartbeat` `hud_status` `set_ai_paused` `state` `get_goals` `list_buildings` `inspect_tile` `catalog` `building_info` `shape_legend` `resources` `island_catalog` `island_tiles` `place_islands` `delete_islands` `place_buildings` `delete_buildings` `set_speed` `set_camera` `undo` `redo` `screenshot` `job_poll`。`GET /api/health` 不需要游戏会话，`ping`/`client_heartbeat`/`hud_status`/`set_ai_paused`/`set_camera`/`screenshot`/`job_poll` 不需要游戏会话。
+动作：`ping` `client_heartbeat` `hud_status` `set_ai_paused` `state` `get_goals` `list_buildings` `inspect_tile` `catalog` `building_info` `shape_legend` `resources` `island_catalog` `island_info` `hub_slots` `extraction_spots` `save_game` `flow_probe` `debug_tile` `island_tiles` `place_islands` `delete_islands` `place_buildings` `delete_buildings` `set_speed` `set_camera` `undo` `redo` `screenshot` `job_poll`。`GET /api/health` 不需要游戏会话，`ping`/`client_heartbeat`/`hud_status`/`set_ai_paused`/`set_camera`/`screenshot`/`job_poll` 不需要游戏会话。
 
 **安全调度（0.0.2 修复）**：游戏的仿真是后台线程异步更新的（`Simulator.StartAsynchronousUpdate` → `CurrentUpdate` 置位直到下一帧 `FinalizeLogicUpdate`），此前在 Unity `Update` 里直接执行 `ActionModifyBuildings` 会间歇性抛 `InvalidOperationException: SimulationGraph is currently updating`。0.0.2 起所有涉及会话的读/写 RPC 都包装成 `BridgeAction`（`PlayerActionMode.Ignored`）通过 `PlayerActionManager.TryScheduleAction` 入队，在游戏自己的 `ExecuteScheduledActions()` 安全窗口执行；HTTP 工作线程阻塞等待任务完成信号后返回，对外仍是同步响应（可选的 `job_poll` 供异步调试）。
 
@@ -131,7 +132,7 @@ dotnet build -c Release            # 默认引用 E:\shapez 2\shapez 2_Data\Mana
 ## 测试与实机验证
 
 ```powershell
-python -m unittest discover -s tests -t .      # 74 tests OK
+python -m unittest discover -s tests -t .      # 75 tests OK
 python tools\validate_designs.py              # 校验 knowledge/designs/
 ```
 
@@ -151,6 +152,24 @@ python tools\validate_designs.py              # 校验 knowledge/designs/
 - `tools/export_catalog.py` 实机导出 `knowledge/catalog/`：67 组 / 131 个 definition id（`mod_version=0.0.1`）。
 - 0.0.1：`set_camera(x=0,y=24,zoom=260)` 将镜头定位到目标瓦片（截图确认）；`place_buildings(10,24)` → `undo` 后建筑数 0 → `redo` 后恢复 1 → `delete_buildings` 清理回 0；`ping.mod_version=0.0.1`，HUD 标题 `SHAPEZ AI 2 v0.0.1`。
 
+## v0.0.3 实机验证（2026-12-23，shapez 2 `1.3.0-rc1`）
+
+- **`island_info`**：160 个岛屿定义全部返回（0 失败）；输出新增 `custom_data_types`（`IslandConnectorData` → `connectors`，`ExtraPlacementConnectorData` → `placement_connectors`）。
+- **`hub_slots`**：48 个 Hub 输入槽（z=0/1/2 各 16 个，每条边 4 个）+ 96 个 unavailable 槽。
+- **`extraction_spots`**：返回已放置矿机的活跃/未激活瓦片（流体矿机 4 活跃 + 12 未激活，形状矿机 4 + 12）。
+- **`save_game`**：`saved:true`；写盘后关闭重启可恢复（117 建筑 / 43 岛屿 / 3 种储存形状）。
+- **`probe_flow`**（新增 RPC `flow_probe`）：读取建筑模拟或空间区块内真实存在的物品/流体，用于定位产线断点（一条传送带返回整条连通 `ConveyorPathSimulation`；空间区块返回 `SpaceConveyorSimulation` 的 12 条 lane）。
+- **空间传送带 / 管道 ↔ 建筑端口的连接规则**（逆向 `SpacePathPortSystem` / `NotchDefinition` + 实测）：
+  - 每个区块每条边有 4 个 notch 位置（东边 `(17, 8..11)`，其余方向旋转得到）× 3 个 z 层 = 12 条空间通道；端口建筑（`BeltPort*/FluidPort*` 的 Sender/Receiver）必须放在 notch 瓦片上且朝向正确（Hub 东边：`(17, 8..11)` 旋转 2；Hub 西边：`(-38, 8..11)` 旋转 0）。
+  - 端口建筑只接通**对应 lane index** 的通道：一条通道对应一个端口，其余通道会积压（`probe_flow` 可见区块堆满而接收端为空）。
+  - Hub 实测落点：空间带经 `(1,0)` LeftTurn 进入 Hub 东侧落在 index 1（`(17,9)`）；空间管经 `(-3,0)` RightTurn 进入 Hub 西侧落在 index 0（`(-38,8)`）；放错行的接收端永远收不到货。
+  - Hub 内流体管网按接头方向接：直管 `PipeForward` 只有 W/E（rot0）或 N/S（rot1），拐弯用 `PipeLeftInternalVariant`（rot0=W+N）/ `PipeLeftInternalVariantMirrored`（rot0=W+S）。
+- **首条可运转产线**（全部用 MCP 工具修复/搭建）：
+  - 形状：矿机(0,18) → 空间带 (0,17)RightTurn → **(1,17)LeftTurn（原存档缺失，已补）** → (1,16..1)Forward → (1,0)LeftTurn → Hub 接收端 `(17,9)` rot2 → 传送带 → Painter `(8,10)` rot2（红液）→ 传送带 → 切割机 `(4,10)` rot2（副产物 `----CrCr` 进垃圾桶）→ 传送带 → Hub 发送端 `(-1,10)` rot2 → Hub。
+  - 红液：流体矿机(35) → 空间管链 → Hub 西侧接收端 `(-38,8)` rot0 → 弯管 `(-37,8)W+S` → `(-37,9)N+S` → `(-37,10)N+E` → 主管线 → Painter。
+  - 产出：`CrCrCrCr`（红圆）+ `CrCr----`（红半圆）持续入 Hub，25 倍速约 1 个/秒；`Milestone_FluidPainting` 开始累积（CrCr---- 33+/1250，CrCrCrCr 67/2000）。
+- 调试脚本（不进版本库，位于 `.workbuddy/`）：`ui.py`（SendInput 键鼠）、`enter_game.py`（启动游戏 → 关掉「模组禁用成就」弹窗 → 主菜单「继续」→ 等会话就绪）。
+
 ## 已知边界 / 后续
 
 - `place_islands` / `delete_islands` 的 `force` 回退路径通过 `skipChecks_INTERNAL` 绕过解锁/区块货币检查，仍要求 footprint 不与其他岛屿重叠且地图可创建。
@@ -161,3 +180,6 @@ python tools\validate_designs.py              # 校验 knowledge/designs/
 - `place_buildings` 逐项执行，建筑配置使用 `definition.CreateConfiguration()` 默认值。
 - 二代知识库目前有 `catalog/`（实机导出）与 `designs/`（`straight-belt-3` 示例，`verified_in_game:false` 未经实机确认）；`blueprints/` 留待后续按 `knowledge/README.md` 约定沉淀，严禁引用一代资产。
 - 新增的 7 个文本/设计工具全部在 MCP 侧编排（复用既有 HTTP RPC），mod 与 HTTP RPC 列表未变；多格建筑的本地 offset 旋转假设“绕原点顺时针旋转、以锚点瓦片为轴”，游戏未运行时无法实机复核。
+- 空间传送带/管道单端口=单 lane：目前整条线只用一个矿机出口 lane，25 倍速约 1 个/秒；提产需在缺口处铺满 4 notch × 3 层的端口建筑与并行线。
+- `debug_tile` 保留为原始反射转储调试 RPC，未暴露为 MCP 工具。
+- 存档中已有 5 个遗留 `CuCuCuCu` 与 `CrCrCrCr` 67 个（切割机接入前产出）。
