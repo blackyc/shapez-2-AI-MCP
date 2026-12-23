@@ -139,6 +139,7 @@ class McpServerTests(unittest.TestCase):
             "get_design",
             "export_design",
             "place_design",
+            "build_path",
         }
         self.assertEqual(set(tools), expected)
         for tool in tools.values():
@@ -274,6 +275,51 @@ class McpServerTests(unittest.TestCase):
         self.assertEqual(call, {"action": "flow_probe", "params": {"x": 4, "y": 10, "z": 0}})
         mcp_server.call_tool("probe_flow", {"chunk_x": 1, "chunk_y": 10})
         self.assertEqual(STATE.calls[-1]["body"], {"action": "flow_probe", "params": {"chunk_x": 1, "chunk_y": 10}})
+
+    def test_build_path_belt_plan_matches_game_rotations(self):
+        # the exact layout verified in game: (16..10,9) forward rot2, (9,9) Left rot2 (W->S), (9,10) LeftMirrored rot1 (S->W)
+        result = mcp_server.call_tool("build_path", {"kind": "belt", "points": [{"x": 16, "y": 9}, {"x": 9, "y": 9}, {"x": 9, "y": 10}, {"x": 8, "y": 10}]})
+        self.assertFalse(result["isError"])
+        payload = json.loads(result["content"][0]["text"])
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["dry_run"])
+        self.assertEqual(payload["path_length"], 10)
+        self.assertEqual(payload["turns"], 2)
+        by_xy = {(i["x"], i["y"]): (i["definition"], i["rotation"]) for i in payload["items"]}
+        self.assertEqual(by_xy[(16, 9)], ("BeltDefaultForwardInternalVariant", 2))
+        self.assertEqual(by_xy[(9, 9)], ("BeltDefaultLeftInternalVariant", 2))
+        self.assertEqual(by_xy[(9, 10)], ("BeltDefaultLeftInternalVariantMirrored", 1))
+        self.assertEqual(by_xy[(8, 10)], ("BeltDefaultForwardInternalVariant", 2))
+        self.assertNotIn("place_buildings", [c["body"]["action"] for c in STATE.calls])
+
+    def test_build_path_pipe_plan_matches_game_rotations(self):
+        # the exact layout verified in game: (-37,8) W+S mirrored rot0, (-37,9) N+S forward rot1, (-37,10) N+E left rot1
+        result = mcp_server.call_tool("build_path", {"kind": "pipe", "points": [{"x": -38, "y": 8}, {"x": -37, "y": 8}, {"x": -37, "y": 10}, {"x": -36, "y": 10}]})
+        payload = json.loads(result["content"][0]["text"])
+        by_xy = {(i["x"], i["y"]): (i["definition"], i["rotation"]) for i in payload["items"]}
+        self.assertEqual(by_xy[(-38, 8)], ("PipeForwardInternalVariant", 0))
+        self.assertEqual(by_xy[(-37, 8)], ("PipeLeftInternalVariantMirrored", 0))
+        self.assertEqual(by_xy[(-37, 9)], ("PipeForwardInternalVariant", 1))
+        self.assertEqual(by_xy[(-37, 10)], ("PipeLeftInternalVariant", 1))
+        self.assertEqual(by_xy[(-36, 10)], ("PipeForwardInternalVariant", 0))
+
+    def test_build_path_places_when_dry_run_false(self):
+        STATE.overrides["place_buildings"] = {"ok": True, "result": {"succeeded": 2, "failed": 0, "results": []}}
+        result = mcp_server.call_tool("build_path", {"kind": "belt", "points": [{"x": 0, "y": 0}, {"x": 1, "y": 0}], "dry_run": False})
+        payload = json.loads(result["content"][0]["text"])
+        self.assertFalse(payload["dry_run"])
+        self.assertEqual(payload["succeeded"], 2)
+        call = STATE.calls[-1]["body"]
+        self.assertEqual(call["action"], "place_buildings")
+        self.assertEqual(len(call["params"]["items"]), 2)
+
+    def test_build_path_rejects_invalid_waypoints(self):
+        for points in ([{"x": 0, "y": 0}, {"x": 1, "y": 1}], [{"x": 0, "y": 0}], [{"x": 0, "y": 0}, {"x": 2, "y": 0}, {"x": 0, "y": 0}]):
+            result = mcp_server.call_tool("build_path", {"kind": "belt", "points": points})
+            self.assertTrue(result["isError"])
+            self.assertEqual(json.loads(result["content"][0]["text"])["error"]["code"], "INVALID_ARGS")
+        bad_kind = mcp_server.call_tool("build_path", {"kind": "wire", "points": [{"x": 0, "y": 0}, {"x": 1, "y": 0}]})
+        self.assertTrue(bad_kind["isError"])
 
     def test_get_resources_forwards_scan_args(self):
         mcp_server.call_tool("get_resources", {"x": 3, "y": -2, "radius_superchunks": 2, "limit": 50})

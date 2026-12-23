@@ -526,6 +526,27 @@ TOOLS: List[Dict[str, Any]] = [
         },
         required=["id", "x", "y"],
     ),
+    _tool(
+        "build_path",
+        "Plan (and optionally place) a conveyor-belt or pipe run along an orthogonal polyline of waypoints. kind='belt' emits "
+        "BeltDefaultForward/Left/LeftMirrored buildings with the correct rotation so items travel from the first waypoint to the "
+        "last; kind='pipe' emits PipeForward/PipeLeft/LeftMirrored junctions. Waypoints are global tile coordinates {x, y}; each "
+        "segment must be horizontal or vertical; U-turns and self-crossing are rejected. Returns per-tile items "
+        "{x, y, z, rotation, definition}. dry_run defaults to true (plan only); set dry_run=false to place the whole path via "
+        "place_buildings (all-or-nothing per item, results listed). Existing buildings on the path make placement fail per tile.",
+        {
+            "kind": {"type": "string", "enum": ["belt", "pipe"], "description": "Which transport family to build (default belt)."},
+            "points": {
+                "type": "array",
+                "items": {"type": "object", "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}}, "required": ["x", "y"]},
+                "description": "Waypoints from start to end, e.g. [{x:10,y:20},{x:10,y:26},{x:5,y:26}] (axis-aligned segments).",
+            },
+            "z": {"type": "integer", "description": "Building layer (default 0)."},
+            "dry_run": {"type": "boolean", "description": "Only plan and return the items (default true)."},
+            "force": {"type": "boolean", "description": "Passed to place_buildings (default true)."},
+        },
+        required=["points"],
+    ),
 ]
 
 TOOL_ACTIONS = {
@@ -582,6 +603,7 @@ TOOL_ARG_KEYS = {
     "get_design": ["id", "render"],
     "export_design": ["id", "title", "category", "description", "tags", "island_id", "x0", "y0", "x1", "y1", "z", "overwrite"],
     "place_design": ["id", "x", "y", "z", "rotation", "dry_run", "force"],
+    "build_path": ["kind", "points", "z", "dry_run", "force"],
 }
 
 # --------------------------------------------------------------------------- #
@@ -1232,6 +1254,149 @@ def _call_place_design(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     })
 
 
+# --------------------------------------------------------------------------- #
+# Orthogonal path builder (belts / pipes from waypoints)
+# --------------------------------------------------------------------------- #
+
+_PATH_DIRS = {"E": (1, 0), "S": (0, 1), "W": (-1, 0), "N": (0, -1)}
+_PATH_DELTA_TO_DIR = {v: k for k, v in _PATH_DIRS.items()}
+_PATH_DIR_INDEX = {"E": 0, "S": 1, "W": 2, "N": 3}
+
+# (travel_in, travel_out) -> (definition, rotation) for directional belts.
+# travel_in = motion direction when arriving at the tile, travel_out = motion direction leaving it.
+_BELT_CORNERS = {
+    ("E", "N"): ("BeltDefaultLeftInternalVariant", 0),
+    ("S", "E"): ("BeltDefaultLeftInternalVariant", 1),
+    ("W", "S"): ("BeltDefaultLeftInternalVariant", 2),
+    ("N", "W"): ("BeltDefaultLeftInternalVariant", 3),
+    ("E", "S"): ("BeltDefaultLeftInternalVariantMirrored", 0),
+    ("S", "W"): ("BeltDefaultLeftInternalVariantMirrored", 1),
+    ("W", "N"): ("BeltDefaultLeftInternalVariantMirrored", 2),
+    ("N", "E"): ("BeltDefaultLeftInternalVariantMirrored", 3),
+}
+# unordered pair of connected neighbor sides -> (definition, rotation) for pipe corners.
+# Note: a pair and its reverse are the same frozenset, so only 4 corner pairs exist:
+# {W,N}, {N,E}, {E,S}, {S,W}. (PipeLeft rot0..3 covers three of them; {W,S} uses the mirrored variant.)
+_PIPE_CORNERS = {
+    frozenset(("W", "N")): ("PipeLeftInternalVariant", 0),
+    frozenset(("N", "E")): ("PipeLeftInternalVariant", 1),
+    frozenset(("E", "S")): ("PipeLeftInternalVariant", 2),
+    frozenset(("S", "W")): ("PipeLeftInternalVariantMirrored", 0),
+}
+
+
+def _expand_waypoints(points: Any) -> List[Any]:
+    """Turn waypoints into a full tile list. Returns [path_list, error_or_None]."""
+    if not isinstance(points, list) or len(points) < 2:
+        return None, "points must be an array of at least 2 {x, y} waypoints"
+    pts = []
+    for p in points:
+        if isinstance(p, dict):
+            x, y = p.get("x"), p.get("y")
+        elif isinstance(p, (list, tuple)) and len(p) == 2:
+            x, y = p
+        else:
+            return None, "each waypoint must be {x, y}"
+        if isinstance(x, bool) or isinstance(y, bool) or not isinstance(x, int) or not isinstance(y, int):
+            return None, "waypoint coordinates must be integers"
+        pts.append((x, y))
+    path: List[Any] = [pts[0]]
+    for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+        if ax != bx and ay != by:
+            return None, "waypoints must be axis-aligned (each segment shares x or y): (%d,%d) -> (%d,%d)" % (ax, ay, bx, by)
+        if (ax, ay) == (bx, by):
+            return None, "duplicate consecutive waypoint (%d,%d)" % (ax, ay)
+        dx = (bx > ax) - (bx < ax)
+        dy = (by > ay) - (by < ay)
+        cx, cy = ax, ay
+        while (cx, cy) != (bx, by):
+            cx += dx
+            cy += dy
+            path.append((cx, cy))
+    if len(set(path)) != len(path):
+        return None, "path crosses or revisits the same tile"
+    return path, None
+
+
+def plan_path(kind: str, points: Any, z: int = 0) -> Dict[str, Any]:
+    """Compute belt/pipe buildings (definition + rotation) for an orthogonal path. Raises ValueError."""
+    if kind not in ("belt", "pipe"):
+        raise ValueError("kind must be 'belt' or 'pipe'")
+    path, err = _expand_waypoints(points)
+    if err is not None:
+        raise ValueError(err)
+    items: List[Dict[str, Any]] = []
+    turns = 0
+    for i, (x, y) in enumerate(path):
+        prev_dir = None      # motion direction arriving at this tile
+        next_dir = None      # motion direction leaving this tile
+        prev_side = None     # side of this tile facing the previous tile
+        next_side = None     # side of this tile facing the next tile
+        if i > 0:
+            prev_dir = _PATH_DELTA_TO_DIR[(x - path[i - 1][0], y - path[i - 1][1])]
+            prev_side = _PATH_DELTA_TO_DIR[(path[i - 1][0] - x, path[i - 1][1] - y)]
+        if i < len(path) - 1:
+            next_dir = _PATH_DELTA_TO_DIR[(path[i + 1][0] - x, path[i + 1][1] - y)]
+            next_side = next_dir
+        if prev_dir is not None and next_dir is not None and _PATH_DIRS[prev_dir] == (-_PATH_DIRS[next_dir][0], -_PATH_DIRS[next_dir][1]):
+            raise ValueError("U-turn at (%d,%d) is not supported" % (x, y))
+        fwd = "BeltDefaultForwardInternalVariant" if kind == "belt" else "PipeForwardInternalVariant"
+        if prev_dir is None:
+            definition, rotation = fwd, _PATH_DIR_INDEX[next_dir]
+        elif next_dir is None:
+            definition, rotation = fwd, _PATH_DIR_INDEX[prev_dir]
+        elif prev_dir == next_dir:
+            if kind == "belt":
+                definition, rotation = fwd, _PATH_DIR_INDEX[prev_dir]
+            else:
+                axis = "W" if prev_dir in ("W", "E") else "N"
+                definition, rotation = fwd, (0 if axis == "W" else 1)
+        else:
+            turns += 1
+            if kind == "belt":
+                definition, rotation = _BELT_CORNERS[(prev_dir, next_dir)]
+            else:
+                definition, rotation = _PIPE_CORNERS[frozenset((prev_side, next_side))]
+        items.append({"x": x, "y": y, "z": z, "rotation": rotation, "definition": definition})
+    return {"path_length": len(path), "turns": turns, "items": items}
+
+
+def _call_build_path(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("build_path", arguments)
+        z = _int_arg(args, "z", 0)
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    kind = args.get("kind") or "belt"
+    if kind not in ("belt", "pipe"):
+        return _tool_error("INVALID_ARGS", "kind must be 'belt' or 'pipe'")
+    try:
+        plan = plan_path(kind, args.get("points"), z)
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    dry_run = args.get("dry_run", True)
+    dry_run = True if dry_run is None else bool(dry_run)
+    payload: Dict[str, Any] = {
+        "ok": True, "kind": kind, "z": z, "dry_run": dry_run,
+        "path_length": plan["path_length"], "turns": plan["turns"],
+        "items": plan["items"],
+    }
+    if dry_run:
+        return _tool_text(payload)
+    force = args.get("force", True)
+    force = True if force is None else bool(force)
+    response = _rpc("place_buildings", {"items": plan["items"], "force": force})
+    if not response.get("ok"):
+        err2 = response.get("error") or {"code": "INTERNAL", "message": "place_buildings failed"}
+        payload.update({"ok": False, "error": err2})
+        return _tool_text(payload, is_error=True)
+    result = response.get("result") or {}
+    payload["succeeded"] = result.get("succeeded")
+    payload["failed"] = result.get("failed")
+    payload["results"] = result.get("results")
+    return _tool_text(payload)
+
+
 TEXT_TOOLS = (
     "render_map",
     "check_connections",
@@ -1240,6 +1405,7 @@ TEXT_TOOLS = (
     "get_design",
     "export_design",
     "place_design",
+    "build_path",
 )
 
 
@@ -1258,6 +1424,8 @@ def _call_text_tool(name: str, arguments: Optional[Dict[str, Any]]) -> Dict[str,
         return _call_export_design(arguments)
     if name == "place_design":
         return _call_place_design(arguments)
+    if name == "build_path":
+        return _call_build_path(arguments)
     return _tool_error("UNKNOWN_TOOL", "unknown tool '%s'" % name)
 
 def _clean_args(tool_name: str, arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
