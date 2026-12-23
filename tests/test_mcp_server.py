@@ -143,6 +143,8 @@ class McpServerTests(unittest.TestCase):
             "plan_bus",
             "plan_merge",
             "plan_split",
+            "plan_parallel_line",
+            "measure_throughput",
         }
         self.assertEqual(set(tools), expected)
         for tool in tools.values():
@@ -736,6 +738,64 @@ class McpServerTests(unittest.TestCase):
         self.assertEqual(self._payload(bad)["error"]["code"], "INVALID_ARGS")
         unknown = mcp_server.call_tool("plan_merge", {"lanes": 2, "x": 0, "y": 0, "bogus": 1})
         self.assertEqual(self._payload(unknown)["error"]["code"], "INVALID_ARGS")
+
+    def test_plan_parallel_line_end_to_end_connected_all_directions(self):
+        for direction in ("E", "S", "W", "N"):
+            for lanes in (2, 4):
+                plan = mcp_server.plan_parallel_line(lanes, 0, 0, 3, 0, direction)
+                entities = [dict(it, id=str(i)) for i, it in enumerate(plan["items"])]
+                audit = mcp_server.world_view.analyze_connections(entities, self._CASCADE_INFOS)
+                bad = [u for u in audit["unmatched"] if u["reason"] != "empty_tile"]
+                self.assertEqual(bad, [], (direction, lanes))
+                self.assertEqual(audit["unmatched_count"], 2)  # exactly entry + exit stay open
+                self.assertEqual(plan["entry"]["direction"], direction)
+                self.assertEqual(plan["exit"]["direction"], direction)
+        e2 = mcp_server.plan_parallel_line(2, 0, 0, 3, 0, "E")
+        self.assertEqual(len(e2["items"]), 12)
+        self.assertEqual(e2["entry"], {"x": -1, "y": 1, "direction": "E"})
+        self.assertEqual(e2["exit"], {"x": 6, "y": 1, "direction": "E"})
+        big = mcp_server.plan_parallel_line(8, 0, 0, 3, 0, "E")
+        self.assertEqual(len(big["items"]), 156)
+
+    def test_demand_driven_lane_count(self):
+        p = self._payload(mcp_server.call_tool("plan_bus", {"kind": "belt", "demand": 25, "lane_rate": 5, "points": [{"x": 0, "y": 0}, {"x": 4, "y": 0}], "check": False}))
+        self.assertEqual(p["lanes"], 5)
+        self.assertEqual(p["item_count"], 25)
+        p2 = self._payload(mcp_server.call_tool("plan_parallel_line", {"demand": 30, "lane_rate": 7.5, "x": 0, "y": 0, "check": False}))
+        self.assertEqual(p2["lanes"], 4)
+        self.assertEqual(p2["item_count"], 48)
+        bad = mcp_server.call_tool("plan_bus", {"kind": "belt", "points": [{"x": 0, "y": 0}, {"x": 4, "y": 0}], "check": False})
+        self.assertEqual(self._payload(bad)["error"]["code"], "INVALID_ARGS")
+        bad2 = mcp_server.call_tool("plan_parallel_line", {"x": 0, "y": 0})
+        self.assertEqual(self._payload(bad2)["error"]["code"], "INVALID_ARGS")
+
+    def test_plan_parallel_line_auto_shift_on_conflict(self):
+        # row 0 is non-buildable, rows 1..5 are buildable: a 2-lane line anchored at y=0 clashes on row 0 and shifts to row 1
+        self._set_world([], terrain_rows=("......",) + ("######",) * 5)
+        res = self._payload(mcp_server.call_tool("plan_parallel_line", {"lanes": 2, "x": 1, "y": 0, "bus_length": 2, "direction": "E"}))
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(res["valid"])
+        self.assertEqual(res["shift_used"], 1)
+        self.assertEqual(res["candidates_tried"][0], {"shift": 0, "conflict_count": 5})
+        self.assertEqual(res["candidates_tried"][-1], {"shift": 1, "conflict_count": 0})
+
+    def test_measure_throughput_modes_and_validation(self):
+        STATE.overrides["get_goals"] = {"ok": True, "result": {"hub_stored": [{"shape": "CrCr----", "amount": 10}]}}
+        p = self._payload(mcp_server.call_tool("measure_throughput", {"seconds": 0.01}))
+        self.assertTrue(p["ok"])
+        self.assertEqual(p["mode"], "hub")
+        self.assertEqual(p["before"], {"CrCr----": 10})
+        self.assertIn("rates_per_sec", p)
+        STATE.overrides["flow_probe"] = {"ok": True, "result": {"item_counts": {"CrCuCuCu": 7}, "fluids": []}}
+        t = self._payload(mcp_server.call_tool("measure_throughput", {"seconds": 0.01, "x": 3, "y": 4}))
+        self.assertEqual((t["mode"], t["before"], t["total_per_sec"]), ("tile", {"CrCuCuCu": 7}, 0.0))
+        c = self._payload(mcp_server.call_tool("measure_throughput", {"seconds": 0.01, "chunk_x": 1, "chunk_y": 10}))
+        self.assertEqual(c["mode"], "chunk")
+        self.assertIn("fluid_before", c)
+        bad = mcp_server.call_tool("measure_throughput", {"seconds": 0})
+        self.assertEqual(self._payload(bad)["error"]["code"], "INVALID_ARGS")
+        half = mcp_server.call_tool("measure_throughput", {"x": 3})
+        self.assertEqual(self._payload(half)["error"]["code"], "INVALID_ARGS")
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ launched with any Python >= 3.8.
 from __future__ import annotations
 
 import json
+import math
 import os
 import socket
 import sys
@@ -28,7 +29,7 @@ import designs
 import world_view
 
 SERVER_NAME = "shapez2-ai"
-SERVER_VERSION = "0.0.4"
+SERVER_VERSION = "0.0.5"
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 BRIDGE_URL = os.environ.get("SHAPEZ2_BRIDGE_URL", "http://127.0.0.1:8765").rstrip("/")
 HTTP_TIMEOUT = float(os.environ.get("SHAPEZ2_AI_TIMEOUT", "30"))
@@ -614,6 +615,48 @@ TOOLS: List[Dict[str, Any]] = [
         },
         required=["lanes", "x", "y"],
     ),
+    _tool(
+        "plan_parallel_line",
+        "END-TO-END parallel line in one call: single input stream -> split cascade (Splitter1To2L) -> `lanes` straight "
+        "parallel belts of `bus_length` tiles -> merge cascade (Merger2To1L) -> single output stream. Everything (split, bus, "
+        "merge) is generated, rotated for `direction` (E/S/W/N) and conflict-checked against the live state; blocked spots are "
+        "auto-shifted sideways (shift 0,+1,-1... up to `search`). Returns `entry` (tile where the incoming single stream must "
+        "already arrive), `exit` (tile the merged stream leaves into), bounds and items. `lanes` may be replaced by `demand` + "
+        "`lane_rate` (lanes = ceil(demand/lane_rate)). dry_run default true; false places everything with one place_buildings.",
+        {
+            "lanes": {"type": "integer", "description": "Parallel lanes 2..16 (or omit and give demand + lane_rate)."},
+            "demand": {"type": "number", "description": "Required rate (same unit as lane_rate); lanes = ceil(demand/lane_rate)."},
+            "lane_rate": {"type": "number", "description": "Rate one lane carries; use measure_throughput on an existing lane to calibrate."},
+            "x": {"type": "integer", "description": "Anchor tile x of the split cascade (top lane, see plan_split)."},
+            "y": {"type": "integer", "description": "Anchor tile y."},
+            "bus_length": {"type": "integer", "description": "Straight lane tiles between split and merge (default 4, 1..200)."},
+            "direction": {"type": "string", "enum": ["E", "S", "W", "N"], "description": "Travel direction (default E)."},
+            "z": {"type": "integer", "description": "Building layer (default 0)."},
+            "shift": {"type": "integer", "description": "Explicit sideways shift (skips the automatic search)."},
+            "search": {"type": "integer", "description": "Auto-shift search radius (default 4; 0 disables)."},
+            "check": {"type": "boolean", "description": "Run live placement preflight (default true)."},
+            "dry_run": {"type": "boolean", "description": "Plan only (default true). false = place via place_buildings."},
+            "force": {"type": "boolean", "description": "Passed to place_buildings (default true)."},
+        },
+        required=["x", "y"],
+    ),
+    _tool(
+        "measure_throughput",
+        "Measure live throughput over a time window by sampling twice `seconds` apart. Targets: nothing/hub -> get_goals "
+        "hub_stored deltas (delivery rate per shape); x,y (+z) -> flow_probe of that building tile (e.g. a belt, extractor, "
+        "painter, port); chunk_x,chunk_y -> flow_probe of a space-belt/pipe chunk. Returns item_delta, rates_per_sec, "
+        "total_per_sec, before/after (and fluid before/after for chunks). Hub mode gives the true delivery rate; tile/chunk "
+        "mode gives a QUEUE delta (positive = backing up / blocked downstream, negative = draining, ~0 = steady). Use hub "
+        "delivery rate to calibrate `lane_rate` for plan_bus / plan_parallel_line and queue deltas to find bottlenecks.",
+        {
+            "seconds": {"type": "number", "description": "Sampling window in seconds (default 5, max 120)."},
+            "x": {"type": "integer", "description": "Tile x to sample (with y)."},
+            "y": {"type": "integer", "description": "Tile y."},
+            "z": {"type": "integer", "description": "Layer (default 0)."},
+            "chunk_x": {"type": "integer", "description": "Space chunk x to sample (with chunk_y)."},
+            "chunk_y": {"type": "integer", "description": "Space chunk y."},
+        },
+    ),
 ]
 
 TOOL_ACTIONS = {
@@ -671,9 +714,11 @@ TOOL_ARG_KEYS = {
     "export_design": ["id", "title", "category", "description", "tags", "island_id", "x0", "y0", "x1", "y1", "z", "overwrite"],
     "place_design": ["id", "x", "y", "z", "rotation", "dry_run", "force"],
     "build_path": ["kind", "points", "z", "dry_run", "force"],
-    "plan_bus": ["kind", "lanes", "points", "z", "spacing", "side", "shift", "search", "check", "dry_run", "force"],
+    "plan_bus": ["kind", "lanes", "demand", "lane_rate", "points", "z", "spacing", "side", "shift", "search", "check", "dry_run", "force"],
     "plan_merge": ["lanes", "x", "y", "z", "direction", "check", "dry_run", "force"],
     "plan_split": ["lanes", "x", "y", "z", "direction", "check", "dry_run", "force"],
+    "plan_parallel_line": ["lanes", "demand", "lane_rate", "x", "y", "bus_length", "direction", "z", "shift", "search", "check", "dry_run", "force"],
+    "measure_throughput": ["seconds", "x", "y", "z", "chunk_x", "chunk_y"],
 }
 
 # --------------------------------------------------------------------------- #
@@ -1603,12 +1648,26 @@ def _call_plan_bus(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     try:
         args = _clean_args("plan_bus", arguments)
         z = _int_arg(args, "z", 0)
-        lanes = _int_arg(args, "lanes", 1)
+        lanes = _int_arg(args, "lanes", None)
         spacing = _int_arg(args, "spacing", 1)
         shift = _int_arg(args, "shift", None)
         search = _int_arg(args, "search", 3)
     except ValueError as exc:
         return _tool_error("INVALID_ARGS", str(exc))
+    if lanes is None:
+        # demand-driven lane selection: lanes = ceil(demand / lane_rate)
+        demand = args.get("demand")
+        lane_rate = args.get("lane_rate")
+        if demand is None or lane_rate is None:
+            return _tool_error("INVALID_ARGS", "give lanes, or both demand and lane_rate (units/s; lanes = ceil(demand / lane_rate))")
+        try:
+            demand_v, rate_v = float(demand), float(lane_rate)
+        except (TypeError, ValueError):
+            return _tool_error("INVALID_ARGS", "demand and lane_rate must be numbers")
+        if demand_v <= 0 or rate_v <= 0:
+            return _tool_error("INVALID_ARGS", "demand and lane_rate must be > 0")
+        lanes = int(math.ceil(demand_v / rate_v - 1e-9))
+        lanes = max(1, min(64, lanes))
     kind = args.get("kind") or "belt"
     if kind not in ("belt", "pipe"):
         return _tool_error("INVALID_ARGS", "kind must be 'belt' or 'pipe'")
@@ -1826,6 +1885,241 @@ def _call_plan_merge_split(mode: str, arguments: Optional[Dict[str, Any]]) -> Di
     return _tool_text(payload)
 
 
+# --------------------------------------------------------------------------- #
+# Throughput measurement + end-to-end parallel line (split -> bus -> merge)
+# --------------------------------------------------------------------------- #
+
+
+def _call_measure_throughput(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("measure_throughput", arguments)
+        seconds = args.get("seconds", 5)
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds <= 0 or seconds > 120:
+            raise ValueError("seconds must be a number in (0, 120]")
+        z = _int_arg(args, "z", 0)
+        x = _int_arg(args, "x", None)
+        y = _int_arg(args, "y", None)
+        cx = _int_arg(args, "chunk_x", None)
+        cy = _int_arg(args, "chunk_y", None)
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    mode = "hub"
+    probe_params: Any = None
+    if x is not None or y is not None:
+        if x is None or y is None:
+            return _tool_error("INVALID_ARGS", "give both x and y for a tile sample")
+        mode = "tile"
+        probe_params = {"x": x, "y": y, "z": z}
+    elif cx is not None or cy is not None:
+        if cx is None or cy is None:
+            return _tool_error("INVALID_ARGS", "give both chunk_x and chunk_y for a chunk sample")
+        mode = "chunk"
+        probe_params = {"chunk_x": cx, "chunk_y": cy, "chunk_z": z}
+
+    def sample() -> Any:
+        if mode == "hub":
+            g = _rpc("get_goals", {})
+            if not g.get("ok"):
+                return None, g.get("error") or {"code": "INTERNAL", "message": "get_goals failed"}
+            result = g.get("result") or {}
+            counts: Dict[str, int] = {}
+            for h in result.get("hub_stored") or []:
+                if isinstance(h, dict):
+                    key = str(h.get("shape"))
+                    counts[key] = counts.get(key, 0) + int(h.get("amount") or 0)
+            return {"stored": counts, "total": sum(counts.values())}, None
+        f = _rpc("flow_probe", dict(probe_params or {}))
+        if not f.get("ok"):
+            return None, f.get("error") or {"code": "INTERNAL", "message": "flow_probe failed"}
+        result = f.get("result") or {}
+        counts = {str(k): int(v) for k, v in (result.get("item_counts") or {}).items()}
+        fluids = [{"fluid": fl.get("fluid"), "liters": fl.get("liters")} for fl in (result.get("fluids") or []) if isinstance(fl, dict)]
+        return {"items": counts, "total": sum(counts.values()), "fluids": fluids}, None
+
+    before, err = sample()
+    if err is not None:
+        return _tool_text({"ok": False, "error": err}, is_error=True)
+    t0 = time.time()
+    time.sleep(float(seconds))
+    after, err = sample()
+    dt = time.time() - t0
+    if err is not None:
+        return _tool_text({"ok": False, "error": err}, is_error=True)
+
+    if mode == "hub":
+        b_map, a_map = before["stored"], after["stored"]
+        delta = {k: a_map.get(k, 0) - b_map.get(k, 0) for k in sorted(set(b_map) | set(a_map))}
+        total_delta = after["total"] - before["total"]
+        return _tool_text({
+            "ok": True, "mode": "hub", "seconds_requested": seconds, "elapsed": round(dt, 2),
+            "item_delta": delta, "rates_per_sec": {k: round(v / dt, 3) for k, v in delta.items()},
+            "total_delta": total_delta, "total_per_sec": round(total_delta / dt, 3),
+            "before": before["stored"], "after": after["stored"],
+            "note": "hub storage only grows for delivery rates; use a tile/chunk sample to watch intermediate flow",
+        })
+    b_map, a_map = before["items"], after["items"]
+    delta = {k: a_map.get(k, 0) - b_map.get(k, 0) for k in sorted(set(b_map) | set(a_map))}
+    total_delta = after["total"] - before["total"]
+    payload: Dict[str, Any] = {
+        "ok": True, "mode": mode, "seconds_requested": seconds, "elapsed": round(dt, 2),
+        "item_delta": delta, "rates_per_sec": {k: round(v / dt, 3) for k, v in delta.items()},
+        "total_delta": total_delta, "total_per_sec": round(total_delta / dt, 3),
+        "before": before["items"], "after": after["items"],
+        "note": "queue delta over the window: >0 = accumulating (downstream blocked/slow), <0 = draining, ~0 = steady queue (either flowing at constant rate or fully stalled). For delivery rate use the hub mode (nothing/seconds) or sample a sink accumulator.",
+    }
+    if mode == "chunk":
+        payload["fluid_before"] = before.get("fluids") or []
+        payload["fluid_after"] = after.get("fluids") or []
+    return _tool_text(payload)
+
+
+def plan_parallel_line(lanes: int, x: int, y: int, bus_length: int = 4, z: int = 0, direction: str = "E") -> Dict[str, Any]:
+    """End-to-end straight parallel line: entry stream -> split cascade -> N lanes -> merge cascade -> exit stream.
+
+    (x, y) is the anchor tile of the split cascade (top/first lane tile, same convention as plan_split).
+    """
+    if not isinstance(lanes, int) or isinstance(lanes, bool) or lanes < 2 or lanes > 16:
+        raise ValueError("lanes must be 2..16")
+    if not isinstance(bus_length, int) or isinstance(bus_length, bool) or bus_length < 1 or bus_length > 200:
+        raise ValueError("bus_length must be 1..200")
+    if direction not in _DIR_INDEX:
+        raise ValueError("direction must be one of E, S, W, N")
+    rot = _DIR_INDEX[direction]
+    n = lanes
+    cells: Dict[Any, Any] = {}
+    for key, val in _split_cells(n).items():
+        cells[key] = val
+    bus_start = 2 * n - 2
+    bus_end = bus_start + bus_length - 1
+    for i in range(n):
+        for c in range(bus_start, bus_end + 1):
+            cells[(c, i)] = (_BELT_FORWARD, 0)
+    merge_local_x = bus_end + 1
+    for (c, r), val in _merge_cells(n).items():
+        key = (merge_local_x + c, r)
+        if key in cells:
+            raise ValueError("internal overlap in parallel line layout at %r" % (key,))
+        cells[key] = val
+    items: List[Dict[str, Any]] = []
+    for (c, r), (definition, r0) in sorted(cells.items()):
+        ox, oy = world_view.rotate_offset(c, r, rot)
+        items.append({"x": x + ox, "y": y + oy, "z": z, "rotation": (r0 + rot) % 4, "definition": definition})
+
+    def to_global(c: int, r: int) -> Any:
+        ox, oy = world_view.rotate_offset(c, r, rot)
+        return x + ox, y + oy
+
+    ex, ey = to_global(-1, n - 1)
+    ox_, oy_ = to_global(merge_local_x + 2 * n - 3, n - 1)
+    xs = [i["x"] for i in items]
+    ys = [i["y"] for i in items]
+    return {
+        "items": items, "lanes": n, "bus_length": bus_length, "direction": direction,
+        "entry": {"x": ex, "y": ey, "direction": direction},
+        "exit": {"x": ox_, "y": oy_, "direction": direction},
+        "bounds": {"min_x": min(xs), "min_y": min(ys), "max_x": max(xs), "max_y": max(ys)},
+        "port_note": ("single stream flowing %s must already arrive INTO `entry` (an existing belt/port tile whose output feeds "
+                      "the first splitter; not part of the generated items); the merged single stream leaves the last merger into "
+                      "`exit` (place a belt or port sender there or let it feed the next machine)") % direction,
+    }
+
+
+def _call_plan_parallel_line(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("plan_parallel_line", arguments)
+        lanes = _int_arg(args, "lanes", None)
+        x = _int_arg(args, "x")
+        y = _int_arg(args, "y")
+        bus_length = _int_arg(args, "bus_length", 4)
+        z = _int_arg(args, "z", 0)
+        shift = _int_arg(args, "shift", None)
+        search = _int_arg(args, "search", 4)
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    if lanes is None:
+        demand = args.get("demand")
+        lane_rate = args.get("lane_rate")
+        if demand is None or lane_rate is None:
+            return _tool_error("INVALID_ARGS", "give lanes, or both demand and lane_rate")
+        try:
+            demand_v, rate_v = float(demand), float(lane_rate)
+        except (TypeError, ValueError):
+            return _tool_error("INVALID_ARGS", "demand and lane_rate must be numbers")
+        if demand_v <= 0 or rate_v <= 0:
+            return _tool_error("INVALID_ARGS", "demand and lane_rate must be > 0")
+        lanes = max(2, min(16, int(math.ceil(demand_v / rate_v - 1e-9))))
+    if lanes < 2 or lanes > 16:
+        return _tool_error("INVALID_ARGS", "lanes must be 2..16")
+    if x is None or y is None:
+        return _tool_error("INVALID_ARGS", "x and y (anchor tile) are required")
+    direction = args.get("direction") or "E"
+    if direction not in _DIR_INDEX:
+        return _tool_error("INVALID_ARGS", "direction must be one of E, S, W, N")
+    if bus_length is None or bus_length < 1 or bus_length > 200:
+        return _tool_error("INVALID_ARGS", "bus_length must be 1..200")
+    search = 0 if search is None or search < 0 else search
+    check_enabled = args.get("check", True)
+    check_enabled = True if check_enabled is None else bool(check_enabled)
+    dry_run = args.get("dry_run", True)
+    dry_run = True if dry_run is None else bool(dry_run)
+    force = args.get("force", True)
+    force = True if force is None else bool(force)
+    rot = _DIR_INDEX[direction]
+    # shifting moves the whole line sideways toward the lane-spread side (base +y before rotation)
+    if shift is not None:
+        candidates = [shift]
+    else:
+        candidates = [0]
+        for k in range(1, search + 1):
+            candidates.extend([k, -k])
+    tried: List[Any] = []
+    chosen = None
+    for cand in candidates:
+        ox, oy = world_view.rotate_offset(0, cand, rot)
+        plan = plan_parallel_line(lanes, x + ox, y + oy, bus_length, z, direction)
+        if not check_enabled:
+            tried.append({"shift": cand, "conflict_count": 0})
+            chosen = {"shift": cand, "plan": plan, "check": None, "warnings": [], "touched": []}
+            break
+        check, warnings, touched = _preflight_entities(plan["items"])
+        conflict_count = 0 if check is None else int(check.get("conflict_count", 0))
+        tried.append({"shift": cand, "conflict_count": conflict_count})
+        if conflict_count == 0:
+            chosen = {"shift": cand, "plan": plan, "check": check, "warnings": warnings, "touched": touched}
+            break
+        if chosen is None or (chosen.get("check") is not None and conflict_count < int(chosen["check"].get("conflict_count", 0))):
+            chosen = {"shift": cand, "plan": plan, "check": check, "warnings": warnings, "touched": touched}
+    assert chosen is not None
+    plan = chosen["plan"]
+    check = chosen["check"]
+    conflict_count = 0 if check is None else int(check.get("conflict_count", 0))
+    valid = check is None or conflict_count == 0
+    payload: Dict[str, Any] = {
+        "ok": True, "lanes": lanes, "bus_length": bus_length, "direction": direction,
+        "anchor": {"x": x, "y": y, "z": z}, "shift_used": chosen["shift"], "candidates_tried": tried,
+        "valid": valid, "conflict_count": conflict_count, "conflicts": (check or {}).get("conflicts", []),
+        "entry": plan["entry"], "exit": plan["exit"], "port_note": plan["port_note"],
+        "item_count": len(plan["items"]), "items": plan["items"], "bounds": plan["bounds"],
+        "warnings": chosen["warnings"], "islands_checked": chosen["touched"], "dry_run": dry_run,
+    }
+    if dry_run:
+        return _tool_text(payload)
+    if not valid:
+        payload["ok"] = False
+        payload["error"] = {"code": "CONFLICT", "message": "%d placement conflict(s); nothing was placed" % conflict_count}
+        return _tool_text(payload, is_error=True)
+    response = _rpc("place_buildings", {"items": plan["items"], "force": force})
+    if not response.get("ok"):
+        payload["ok"] = False
+        payload["error"] = response.get("error") or {"code": "INTERNAL", "message": "place_buildings failed"}
+        return _tool_text(payload, is_error=True)
+    result = response.get("result") or {}
+    payload["succeeded"] = result.get("succeeded")
+    payload["failed"] = result.get("failed")
+    payload["results"] = result.get("results")
+    return _tool_text(payload)
+
+
 TEXT_TOOLS = (
     "render_map",
     "check_connections",
@@ -1838,6 +2132,8 @@ TEXT_TOOLS = (
     "plan_bus",
     "plan_merge",
     "plan_split",
+    "measure_throughput",
+    "plan_parallel_line",
 )
 
 
@@ -1864,6 +2160,10 @@ def _call_text_tool(name: str, arguments: Optional[Dict[str, Any]]) -> Dict[str,
         return _call_plan_merge_split("merge", arguments)
     if name == "plan_split":
         return _call_plan_merge_split("split", arguments)
+    if name == "measure_throughput":
+        return _call_measure_throughput(arguments)
+    if name == "plan_parallel_line":
+        return _call_plan_parallel_line(arguments)
     return _tool_error("UNKNOWN_TOOL", "unknown tool '%s'" % name)
 
 def _clean_args(tool_name: str, arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -2001,8 +2301,9 @@ def handle_message(message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                     "get_building_catalog + get_building_info (footprint/connectors/rotation) -> place_buildings / delete_buildings -> "
                     "check_connections (unmatched output connectors with reasons) and trace_flow (follow item flow from a tile) -> "
                     "probe_flow (LIVE contents: items and fluid actually inside a building or a space-belt/pipe chunk; use it to confirm a line "
-                    "moves after you build it) -> build_path / plan_bus (1 or N parallel lanes along waypoints, auto-shift to the first "
-                    "conflict-free spot) / plan_merge / plan_split (Merger2To1L / Splitter1To2L cascades to fold or fan out lanes) -> "
+                    "moves after you build it) -> #measure_throughput -> build_path / plan_bus (1 or N parallel lanes along waypoints, auto-shift to the first "
+                    "conflict-free spot; demand-driven lanes = ceil(demand/lane_rate)) / plan_merge / plan_split (Merger2To1L / Splitter1To2L cascades) / "
+                    "plan_parallel_line (split->N-lane bus->merge in one end-to-end call) -> "
                     "set_simulation_speed -> poll get_goals (hub stored shapes). Design library: list_designs / get_design (validate + "
                     "ASCII render) / place_design (dry_run default true, preflight against terrain then place_buildings) / export_design "
                     "(copy the live buildings in an island or box into knowledge/designs/<id>). Use analyze_shape to decode target shape "
