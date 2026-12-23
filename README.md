@@ -4,7 +4,7 @@
 本项目是 **shapez 2 独立仓库**：不包含、不引用一代（`shapez-ai`）的任何代码、数据或知识库；**只沿用其分层架构**（HUD ↔ bridge ↔ MCP ↔ knowledge/tools/tests）。
 
 - **作者 / Author**：blackyc
-- **许可 / License**：MIT（见 `LICENSE`）
+- **许可 / License**：[MITNC-1.0](https://github.com/the-shop/mitnc)（MIT + NO CLAUDE，source-available；见 [`LICENSE`](LICENSE)）
 - **版本 / Version**：`0.0.5`（桥接 mod 仍 0.0.3；MCP 服务器 0.0.5：+`measure_throughput`/`plan_parallel_line`/按需车道数）
 
 ```
