@@ -28,7 +28,7 @@ import designs
 import world_view
 
 SERVER_NAME = "shapez2-ai"
-SERVER_VERSION = "0.0.3"
+SERVER_VERSION = "0.0.4"
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 BRIDGE_URL = os.environ.get("SHAPEZ2_BRIDGE_URL", "http://127.0.0.1:8765").rstrip("/")
 HTTP_TIMEOUT = float(os.environ.get("SHAPEZ2_AI_TIMEOUT", "30"))
@@ -547,6 +547,73 @@ TOOLS: List[Dict[str, Any]] = [
         },
         required=["points"],
     ),
+    _tool(
+        "plan_bus",
+        "PARALLEL planner: lay `lanes` parallel conveyor belts (kind='belt') or pipes (kind='pipe') along one orthogonal "
+        "waypoint corridor. Lane 0 follows `points`; lane i is shifted i*spacing tiles to `side` ('left'/'right' of the travel "
+        "direction of the first segment). Corners are offset correctly per lane (inner lanes turn earlier, outer later). With "
+        "check=true (default) every lane is tested against live terrain / occupied tiles / other lanes; when the nominal spot "
+        "is blocked it automatically tries lateral shifts 0, +1, -1, +2, -2 ... up to `search` and returns the first "
+        "conflict-free candidate (`shift_used`, `candidates_tried`). dry_run defaults to true; dry_run=false places all lanes "
+        "through one place_buildings call. Use it for N-wide production lines instead of N separate build_path calls. Pair "
+        "with plan_merge / plan_split at the ends to fold or fan out the lanes.",
+        {
+            "kind": {"type": "string", "enum": ["belt", "pipe"], "description": "Transport family (default belt)."},
+            "lanes": {"type": "integer", "description": "Number of parallel lanes (1..64)."},
+            "points": {
+                "type": "array",
+                "items": {"type": "object", "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}}, "required": ["x", "y"]},
+                "description": "Reference waypoints (lane 0), axis-aligned segments, ordered start -> end.",
+            },
+            "z": {"type": "integer", "description": "Building layer (default 0)."},
+            "spacing": {"type": "integer", "description": "Tiles between lanes (default 1)."},
+            "side": {"type": "string", "enum": ["left", "right"], "description": "Which side of the reference waypoints lanes grow on (default left)."},
+            "shift": {"type": "integer", "description": "Explicit lateral shift of the whole bus (skips the automatic search)."},
+            "search": {"type": "integer", "description": "Automatic shift search radius in tiles (default 3; 0 disables)."},
+            "check": {"type": "boolean", "description": "Run the placement preflight against the live game state (default true)."},
+            "dry_run": {"type": "boolean", "description": "Plan only (default true). false = place via place_buildings."},
+            "force": {"type": "boolean", "description": "Passed to place_buildings (default true)."},
+        },
+        required=["lanes", "points"],
+    ),
+    _tool(
+        "plan_merge",
+        "MERGE cascade: fold `lanes` parallel belts flowing in `direction` into a single belt using Merger2To1L + corner "
+        "belts. Lanes are 1 tile apart; anchor (x, y) is the first (upper/left-most) lane tile of the cascade. For direction "
+        "'E' the lanes enter from the west on rows y..y+lanes-1; lanes are listed in `ports.lanes_enter` and the single merged "
+        "output leaves at `ports.exit`. Other directions rotate the whole cascade clockwise (rotation = direction index: "
+        "E=0, S=1, W=2, N=3). Runs the same preflight as plan_bus (check default true); dry_run=false places it.",
+        {
+            "lanes": {"type": "integer", "description": "Number of incoming lanes to merge (2..16)."},
+            "x": {"type": "integer", "description": "Anchor tile x."},
+            "y": {"type": "integer", "description": "Anchor tile y."},
+            "z": {"type": "integer", "description": "Building layer (default 0)."},
+            "direction": {"type": "string", "enum": ["E", "S", "W", "N"], "description": "Travel direction of the lanes (default E)."},
+            "check": {"type": "boolean", "description": "Run the placement preflight (default true)."},
+            "dry_run": {"type": "boolean", "description": "Plan only (default true). false = place via place_buildings."},
+            "force": {"type": "boolean", "description": "Passed to place_buildings (default true)."},
+        },
+        required=["lanes", "x", "y"],
+    ),
+    _tool(
+        "plan_split",
+        "SPLIT cascade: fan one belt flowing in `direction` out into `lanes` parallel belts using Splitter1To2L + corner "
+        "belts (the inverse of plan_merge). Anchor (x, y) is the first cascade tile of the top-most lane; for direction 'E' "
+        "the single input enters from the west at `ports.entry` (row y+lanes-1) and the lanes leave east at "
+        "`ports.lanes_exit` on rows y..y+lanes-1. Rotations for other directions are clockwise as in plan_merge. Preflight "
+        "and dry_run behave the same.",
+        {
+            "lanes": {"type": "integer", "description": "Number of output lanes to fan out into (2..16)."},
+            "x": {"type": "integer", "description": "Anchor tile x."},
+            "y": {"type": "integer", "description": "Anchor tile y."},
+            "z": {"type": "integer", "description": "Building layer (default 0)."},
+            "direction": {"type": "string", "enum": ["E", "S", "W", "N"], "description": "Travel direction of the lanes (default E)."},
+            "check": {"type": "boolean", "description": "Run the placement preflight (default true)."},
+            "dry_run": {"type": "boolean", "description": "Plan only (default true). false = place via place_buildings."},
+            "force": {"type": "boolean", "description": "Passed to place_buildings (default true)."},
+        },
+        required=["lanes", "x", "y"],
+    ),
 ]
 
 TOOL_ACTIONS = {
@@ -604,6 +671,9 @@ TOOL_ARG_KEYS = {
     "export_design": ["id", "title", "category", "description", "tags", "island_id", "x0", "y0", "x1", "y1", "z", "overwrite"],
     "place_design": ["id", "x", "y", "z", "rotation", "dry_run", "force"],
     "build_path": ["kind", "points", "z", "dry_run", "force"],
+    "plan_bus": ["kind", "lanes", "points", "z", "spacing", "side", "shift", "search", "check", "dry_run", "force"],
+    "plan_merge": ["lanes", "x", "y", "z", "direction", "check", "dry_run", "force"],
+    "plan_split": ["lanes", "x", "y", "z", "direction", "check", "dry_run", "force"],
 }
 
 # --------------------------------------------------------------------------- #
@@ -1397,6 +1467,365 @@ def _call_build_path(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return _tool_text(payload)
 
 
+# --------------------------------------------------------------------------- #
+# Parallel bus planner + merge / split networks (many parallel lanes at once)
+# --------------------------------------------------------------------------- #
+
+# normal (dx, dy) pointing to the LEFT of a travel direction (y grows south, so heading East -> left is North)
+_LEFT_NORMALS = {"E": (0, -1), "S": (1, 0), "W": (0, 1), "N": (-1, 0)}
+_DIR_INDEX = {"E": 0, "S": 1, "W": 2, "N": 3}
+_BELT_FORWARD = "BeltDefaultForwardInternalVariant"
+_BELT_CORNER_LEFT = "BeltDefaultLeftInternalVariant"
+_BELT_CORNER_MIRRORED = "BeltDefaultLeftInternalVariantMirrored"
+_MERGER_DEF = "Merger2To1LInternalVariant"
+_SPLITTER_DEF = "Splitter1To2LInternalVariant"
+
+
+def offset_polyline(points: Any, offset: int) -> List[Any]:
+    """Offset an orthogonal polyline sideways (positive = to the LEFT of travel). Returns [(x, y), ...]."""
+    if not isinstance(points, list) or len(points) < 2:
+        raise ValueError("points must be an array of at least 2 {x, y} waypoints")
+    pts: List[Any] = []
+    for p in points:
+        if isinstance(p, dict):
+            x, y = p.get("x"), p.get("y")
+        elif isinstance(p, (list, tuple)) and len(p) == 2:
+            x, y = p
+        else:
+            raise ValueError("each waypoint must be {x, y}")
+        if isinstance(x, bool) or isinstance(y, bool) or not isinstance(x, int) or not isinstance(y, int):
+            raise ValueError("waypoint coordinates must be integers")
+        if not pts or pts[-1] != (x, y):
+            pts.append((x, y))
+    if len(pts) < 2:
+        raise ValueError("points must contain at least 2 distinct waypoints")
+    dirs: List[str] = []
+    for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+        if ax != bx and ay != by:
+            raise ValueError("waypoints must be axis-aligned: (%d,%d) -> (%d,%d)" % (ax, ay, bx, by))
+        dirs.append("E" if bx > ax else ("W" if bx < ax else ("S" if by > ay else "N")))
+    if offset == 0:
+        return list(pts)
+    norms = [(_LEFT_NORMALS[d][0] * offset, _LEFT_NORMALS[d][1] * offset) for d in dirs]
+    out: List[Any] = []
+    n = len(pts)
+    for i, (vx, vy) in enumerate(pts):
+        if i == 0:
+            out.append((vx + norms[0][0], vy + norms[0][1]))
+        elif i == n - 1:
+            out.append((vx + norms[-1][0], vy + norms[-1][1]))
+        else:
+            # intersection of the shifted incoming segment (normal norms[i-1]) and shifted outgoing (norms[i])
+            out.append((vx + norms[i][0], vy + norms[i - 1][1]))
+    for i, d in enumerate(dirs):
+        ax, ay = out[i]
+        bx, by = out[i + 1]
+        ok = (d == "E" and bx > ax and by == ay) or (d == "W" and bx < ax and by == ay) \
+            or (d == "S" and by > ay and bx == ax) or (d == "N" and by < ay and bx == ax)
+        if not ok:
+            raise ValueError("lateral offset %d collapses segment %d (%s); reduce lanes/spacing or move the corridor" % (offset, i, d))
+    return out
+
+
+def plan_bus(kind: str, lanes: int, points: Any, z: int = 0, spacing: int = 1, side: str = "left", shift: int = 0) -> Dict[str, Any]:
+    """Plan `lanes` parallel orthogonal paths. Lane 0 is the reference waypoints; lane i is offset i*spacing tiles to `side`."""
+    if kind not in ("belt", "pipe"):
+        raise ValueError("kind must be 'belt' or 'pipe'")
+    if not isinstance(lanes, int) or isinstance(lanes, bool) or lanes < 1:
+        raise ValueError("lanes must be a positive integer")
+    if not isinstance(spacing, int) or isinstance(spacing, bool) or spacing < 1:
+        raise ValueError("spacing must be a positive integer")
+    if side not in ("left", "right"):
+        raise ValueError("side must be 'left' or 'right'")
+    sign = 1 if side == "left" else -1
+    lane_list: List[Dict[str, Any]] = []
+    items: List[Dict[str, Any]] = []
+    xs: List[int] = []
+    ys: List[int] = []
+    for i in range(lanes):
+        offset = shift + sign * i * spacing
+        pts = offset_polyline(points, offset)
+        path = plan_path(kind, [{"x": x, "y": y} for x, y in pts], z)
+        lane_list.append({
+            "lane": i, "offset": offset, "points": [{"x": x, "y": y} for x, y in pts],
+            "path_length": path["path_length"], "turns": path["turns"], "items": path["items"],
+        })
+        for it in path["items"]:
+            items.append(it)
+            xs.append(it["x"])
+            ys.append(it["y"])
+    bounds = {"min_x": min(xs), "min_y": min(ys), "max_x": max(xs), "max_y": max(ys)} if xs else None
+    return {"lanes": lane_list, "items": items, "bounds": bounds}
+
+
+def _preflight_entities(entities: List[Dict[str, Any]]) -> Any:
+    """Check planned placements against live terrain / occupied tiles / each other.
+
+    Returns (check, warnings, touched) where check is None when the bridge state is
+    unavailable. Mirrors the preflight done by place_design.
+    """
+    state, err = _fetch_state(True, True)
+    if err is not None:
+        return None, [{"message": "state unavailable; conflicts not checked", "error": err}], []
+    existing = [b for b in state.get("buildings") or [] if isinstance(b, dict)]
+    infos, info_warnings = _collect_infos({e["definition"] for e in entities} | {b.get("definition") for b in existing})
+    footprints = [world_view.world_tiles(e, (infos.get(e["definition"]) or {}).get("tiles") or []) for e in entities]
+    responses: List[Any] = []
+    touched: List[Any] = []
+    warnings: List[Any] = list(info_warnings)
+    for isl in state.get("islands") or []:
+        if not isinstance(isl, dict):
+            continue
+        b = _island_bounds(isl)
+        if b is None:
+            continue
+        layer_needed = set()
+        for tiles in footprints:
+            for tx, ty, tz in tiles:
+                if b[0] <= tx <= b[2] and b[1] <= ty <= b[3]:
+                    layer_needed.add(tz)
+        if not layer_needed:
+            continue
+        response = _rpc("island_tiles", {"island_id": isl.get("id"), "layers": sorted(layer_needed)})
+        if not response.get("ok"):
+            warnings.append({"island_id": isl.get("id"), "message": "island_tiles failed", "error": response.get("error")})
+            continue
+        responses.append(response.get("result") or {})
+        touched.append({"island_id": isl.get("id"), "layers": sorted(layer_needed)})
+    terrain, layers_available = world_view.terrain_lookup(responses)
+    owner = world_view.tile_owners(existing, infos)
+    check = world_view.placement_conflicts(entities, infos, terrain, layers_available, owner=owner)
+    warnings = _dedupe_warnings(warnings + check["warnings"])
+    return check, warnings, touched
+
+
+def _call_plan_bus(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("plan_bus", arguments)
+        z = _int_arg(args, "z", 0)
+        lanes = _int_arg(args, "lanes", 1)
+        spacing = _int_arg(args, "spacing", 1)
+        shift = _int_arg(args, "shift", None)
+        search = _int_arg(args, "search", 3)
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    kind = args.get("kind") or "belt"
+    if kind not in ("belt", "pipe"):
+        return _tool_error("INVALID_ARGS", "kind must be 'belt' or 'pipe'")
+    side = args.get("side") or "left"
+    if side not in ("left", "right"):
+        return _tool_error("INVALID_ARGS", "side must be 'left' or 'right'")
+    if lanes is None or lanes < 1 or lanes > 64:
+        return _tool_error("INVALID_ARGS", "lanes must be 1..64")
+    if spacing is None or spacing < 1 or spacing > 16:
+        return _tool_error("INVALID_ARGS", "spacing must be 1..16")
+    search = 0 if search is None or search < 0 else search
+    check_enabled = args.get("check", True)
+    check_enabled = True if check_enabled is None else bool(check_enabled)
+    dry_run = args.get("dry_run", True)
+    dry_run = True if dry_run is None else bool(dry_run)
+    force = args.get("force", True)
+    force = True if force is None else bool(force)
+    points = args.get("points")
+
+    if shift is not None:
+        candidates = [shift]
+    else:
+        candidates = [0]
+        for k in range(1, search + 1):
+            candidates.extend([k, -k])
+
+    tried: List[Any] = []
+    chosen = None
+    first_error: Optional[str] = None
+    for cand in candidates:
+        try:
+            plan = plan_bus(kind, lanes, points, z, spacing, side, cand)
+        except ValueError as exc:
+            if first_error is None:
+                first_error = str(exc)
+            tried.append({"shift": cand, "error": str(exc)})
+            continue
+        if not check_enabled:
+            chosen = {"shift": cand, "plan": plan, "check": None, "warnings": [], "touched": []}
+            tried.append({"shift": cand, "conflict_count": 0})
+            break
+        check, warnings, touched = _preflight_entities(plan["items"])
+        conflict_count = 0 if check is None else int(check.get("conflict_count", 0))
+        tried.append({"shift": cand, "conflict_count": conflict_count})
+        if conflict_count == 0:
+            chosen = {"shift": cand, "plan": plan, "check": check, "warnings": warnings, "touched": touched}
+            break
+        if chosen is None or (chosen.get("check") is not None and conflict_count < int(chosen["check"].get("conflict_count", 0))):
+            chosen = {"shift": cand, "plan": plan, "check": check, "warnings": warnings, "touched": touched}
+    if chosen is None:
+        return _tool_error("INVALID_ARGS", first_error or "could not generate the bus for any candidate shift")
+    plan = chosen["plan"]
+    check = chosen["check"]
+    conflict_count = 0 if check is None else int(check.get("conflict_count", 0))
+    valid = check is None or conflict_count == 0
+    payload: Dict[str, Any] = {
+        "ok": True, "kind": kind, "lanes": lanes, "spacing": spacing, "side": side,
+        "shift_used": chosen["shift"], "candidates_tried": tried, "valid": valid,
+        "conflict_count": conflict_count, "conflicts": (check or {}).get("conflicts", []),
+        "item_count": len(plan["items"]), "bounds": plan["bounds"],
+        "lane_summary": [{"lane": ln["lane"], "offset": ln["offset"], "path_length": ln["path_length"], "turns": ln["turns"]} for ln in plan["lanes"]],
+        "items": plan["items"], "warnings": chosen["warnings"], "islands_checked": chosen["touched"],
+        "dry_run": dry_run,
+    }
+    if dry_run:
+        return _tool_text(payload)
+    if not valid:
+        payload["ok"] = False
+        payload["error"] = {"code": "CONFLICT", "message": "%d placement conflict(s); nothing was placed" % conflict_count}
+        return _tool_text(payload, is_error=True)
+    response = _rpc("place_buildings", {"items": plan["items"], "force": force})
+    if not response.get("ok"):
+        payload["ok"] = False
+        payload["error"] = response.get("error") or {"code": "INTERNAL", "message": "place_buildings failed"}
+        return _tool_text(payload, is_error=True)
+    result = response.get("result") or {}
+    payload["succeeded"] = result.get("succeeded")
+    payload["failed"] = result.get("failed")
+    payload["results"] = result.get("results")
+    return _tool_text(payload)
+
+
+# ---- merge / split cascades -------------------------------------------------
+# Base (unrotated) layouts assume lanes flowing EAST, spaced 1 tile apart:
+#   merge: lanes at rows 0..n-1 enter from the west; a chain of Merger2To1L folds them into one
+#          stream exiting east on the bottom row.
+#   split: one stream enters from the west on row n-1; a chain of Splitter1To2L feeds n eastbound lanes.
+
+def _merge_cells(n: int) -> Dict[Any, Any]:
+    cells: Dict[Any, Any] = {}
+    for i in range(n - 1):
+        # upper lane turns south (travel E -> S = LeftMirrored rot0) into the merger below it
+        cells[(2 * i, i)] = (_BELT_CORNER_MIRRORED, 0)
+        cells[(2 * i, i + 1)] = (_MERGER_DEF, 0)
+    for r in range(n):
+        max_c = 2 * r if r < n - 1 else 2 * n - 4
+        for c in range(0, max_c + 1):
+            if (c, r) not in cells:
+                cells[(c, r)] = (_BELT_FORWARD, 0)
+    return cells
+
+
+def _split_cells(n: int) -> Dict[Any, Any]:
+    cells: Dict[Any, Any] = {}
+    exit_col = 2 * n - 3
+    for i in range(n - 1):
+        row = n - 1 - i
+        cells[(2 * i, row)] = (_SPLITTER_DEF, 0)
+        # branch exits north of the splitter, turns east (travel N -> E = LeftMirrored rot3)
+        cells[(2 * i, row - 1)] = (_BELT_CORNER_MIRRORED, 3)
+    for r in range(n):
+        if r == n - 1:
+            start_col, split_col = 0, 0
+        elif r == 0:
+            start_col, split_col = 2 * (n - 2), None
+        else:
+            start_col, split_col = 2 * (n - 2 - r), 2 * (n - 1 - r)
+        for c in range(start_col, exit_col + 1):
+            if (c, r) in cells or c == split_col:
+                continue
+            cells[(c, r)] = (_BELT_FORWARD, 0)
+    return cells
+
+
+def plan_merge_split(mode: str, lanes: int, x: int, y: int, z: int = 0, direction: str = "E") -> Dict[str, Any]:
+    """Build the belt items of a merge (N->1) or split (1->N) cascade anchored at tile (x, y).
+
+    `direction` is the travel direction of the lanes; for E the lanes occupy rows y..y+n-1.
+    """
+    if mode not in ("merge", "split"):
+        raise ValueError("mode must be 'merge' or 'split'")
+    if not isinstance(lanes, int) or isinstance(lanes, bool) or lanes < 2 or lanes > 16:
+        raise ValueError("lanes must be 2..16")
+    if direction not in _DIR_INDEX:
+        raise ValueError("direction must be one of E, S, W, N")
+    rot = _DIR_INDEX[direction]
+    cells = _merge_cells(lanes) if mode == "merge" else _split_cells(lanes)
+    items: List[Dict[str, Any]] = []
+    for (c, r), (definition, r0) in sorted(cells.items()):
+        ox, oy = world_view.rotate_offset(c, r, rot)
+        items.append({"x": x + ox, "y": y + oy, "z": z, "rotation": (r0 + rot) % 4, "definition": definition})
+    n = lanes
+    if mode == "merge":
+        lane_in = []
+        for r in range(n):
+            ox, oy = world_view.rotate_offset(-1, r, rot)
+            lane_in.append({"x": x + ox, "y": y + oy})
+        ex, ey = world_view.rotate_offset(2 * n - 3, n - 1, rot)
+        ports = {"lanes_enter": lane_in, "exit": {"x": x + ex, "y": y + ey, "direction": direction}}
+    else:
+        entry_ox, entry_oy = world_view.rotate_offset(-1, n - 1, rot)
+        exits = []
+        for r in range(n):
+            ex, ey = world_view.rotate_offset(2 * n - 2, r, rot)
+            exits.append({"x": x + ex, "y": y + ey, "direction": direction})
+        ports = {"entry": {"x": x + entry_ox, "y": y + entry_oy, "direction": direction}, "lanes_exit": exits}
+    xs = [i["x"] for i in items]
+    ys = [i["y"] for i in items]
+    return {"items": items, "ports": ports, "bounds": {"min_x": min(xs), "min_y": min(ys), "max_x": max(xs), "max_y": max(ys)}}
+
+
+def _call_plan_merge_split(mode: str, arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    tool = "plan_" + mode
+    try:
+        args = _clean_args(tool, arguments)
+        x = _int_arg(args, "x")
+        y = _int_arg(args, "y")
+        z = _int_arg(args, "z", 0)
+        lanes = _int_arg(args, "lanes")
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    if x is None or y is None:
+        return _tool_error("INVALID_ARGS", "x and y (anchor tile) are required")
+    if lanes is None:
+        return _tool_error("INVALID_ARGS", "lanes is required")
+    direction = args.get("direction") or "E"
+    try:
+        plan = plan_merge_split(mode, lanes, x, y, z, direction)
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    check_enabled = args.get("check", True)
+    check_enabled = True if check_enabled is None else bool(check_enabled)
+    dry_run = args.get("dry_run", True)
+    dry_run = True if dry_run is None else bool(dry_run)
+    force = args.get("force", True)
+    force = True if force is None else bool(force)
+    check = None
+    warnings: List[Any] = []
+    touched: List[Any] = []
+    if check_enabled:
+        check, warnings, touched = _preflight_entities(plan["items"])
+    conflict_count = 0 if check is None else int(check.get("conflict_count", 0))
+    valid = check is None or conflict_count == 0
+    payload: Dict[str, Any] = {
+        "ok": True, "mode": mode, "lanes": lanes, "anchor": {"x": x, "y": y, "z": z}, "direction": direction,
+        "valid": valid, "conflict_count": conflict_count, "conflicts": (check or {}).get("conflicts", []),
+        "item_count": len(plan["items"]), "items": plan["items"], "ports": plan["ports"],
+        "bounds": plan["bounds"], "dry_run": dry_run, "warnings": warnings, "islands_checked": touched,
+    }
+    if dry_run:
+        return _tool_text(payload)
+    if not valid:
+        payload["ok"] = False
+        payload["error"] = {"code": "CONFLICT", "message": "%d placement conflict(s); nothing was placed" % conflict_count}
+        return _tool_text(payload, is_error=True)
+    response = _rpc("place_buildings", {"items": plan["items"], "force": force})
+    if not response.get("ok"):
+        payload["ok"] = False
+        payload["error"] = response.get("error") or {"code": "INTERNAL", "message": "place_buildings failed"}
+        return _tool_text(payload, is_error=True)
+    result = response.get("result") or {}
+    payload["succeeded"] = result.get("succeeded")
+    payload["failed"] = result.get("failed")
+    payload["results"] = result.get("results")
+    return _tool_text(payload)
+
+
 TEXT_TOOLS = (
     "render_map",
     "check_connections",
@@ -1406,6 +1835,9 @@ TEXT_TOOLS = (
     "export_design",
     "place_design",
     "build_path",
+    "plan_bus",
+    "plan_merge",
+    "plan_split",
 )
 
 
@@ -1426,6 +1858,12 @@ def _call_text_tool(name: str, arguments: Optional[Dict[str, Any]]) -> Dict[str,
         return _call_place_design(arguments)
     if name == "build_path":
         return _call_build_path(arguments)
+    if name == "plan_bus":
+        return _call_plan_bus(arguments)
+    if name == "plan_merge":
+        return _call_plan_merge_split("merge", arguments)
+    if name == "plan_split":
+        return _call_plan_merge_split("split", arguments)
     return _tool_error("UNKNOWN_TOOL", "unknown tool '%s'" % name)
 
 def _clean_args(tool_name: str, arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -1563,7 +2001,8 @@ def handle_message(message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                     "get_building_catalog + get_building_info (footprint/connectors/rotation) -> place_buildings / delete_buildings -> "
                     "check_connections (unmatched output connectors with reasons) and trace_flow (follow item flow from a tile) -> "
                     "probe_flow (LIVE contents: items and fluid actually inside a building or a space-belt/pipe chunk; use it to confirm a line "
-                    "moves after you build it) -> "
+                    "moves after you build it) -> build_path / plan_bus (1 or N parallel lanes along waypoints, auto-shift to the first "
+                    "conflict-free spot) / plan_merge / plan_split (Merger2To1L / Splitter1To2L cascades to fold or fan out lanes) -> "
                     "set_simulation_speed -> poll get_goals (hub stored shapes). Design library: list_designs / get_design (validate + "
                     "ASCII render) / place_design (dry_run default true, preflight against terrain then place_buildings) / export_design "
                     "(copy the live buildings in an island or box into knowledge/designs/<id>). Use analyze_shape to decode target shape "

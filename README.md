@@ -5,13 +5,13 @@
 
 - **作者 / Author**：blackyc
 - **许可 / License**：MIT（见 `LICENSE`）
-- **版本 / Version**：`0.0.3`（桥接 mod、MCP 服务器、manifest 统一版本号）
+- **版本 / Version**：`0.0.4`（桥接 mod 仍 0.0.3；MCP 服务器 0.0.4：`build_path`/`plan_bus`/`plan_merge`/`plan_split`）
 
 ```
 MCP Client (WorkBuddy / Cursor / Claude ...)
         │  stdio JSON-RPC (MCP) + 每 4s 一次 client_heartbeat
         ▼
-mcp_server.py                         ← 35 个 MCP 工具（含文本视图/设计库/流量探测/路径规划，少截图），纯标准库
+mcp_server.py                         ← 38 个 MCP 工具（含文本视图/设计库/流量探测/路径与并行线路规划，少截图），纯标准库
         │  HTTP POST http://127.0.0.1:8765/api/rpc
         ▼
 Shapez2AIBridge (游戏内 mod 0.0.3)     ← 仅监听 127.0.0.1
@@ -50,7 +50,7 @@ Shapez2AIBridge (游戏内 mod 0.0.3)     ← 仅监听 127.0.0.1
 | `knowledge/` | **二代专用**知识库：`catalog/buildings.json|md|index.json`（实机导出）+ `designs/<id>/{design.json,layout.json}`（可复用设计，见 `knowledge/README.md`） |
 | `tools/export_catalog.py` | 从实机桥接导出建筑目录快照到 `knowledge/catalog/`（含 sha256 索引） |
 | `tools/validate_designs.py` | 校验 `knowledge/designs/` 下全部设计（`--root` 可改目录），退出码 1 表示有无效设计 |
-| `tests/` | 80 个单测：MCP 协议/工具映射/心跳/文本工具/设计工具（假桥）、文本世界模型（18）、设计库（11）、本地形状解析（9）、目录导出（4），不依赖游戏 |
+| `tests/` | 86 个单测：MCP 协议/工具映射/心跳/文本工具/设计工具/路径与并行线路规划（假桥）、文本世界模型、设计库、本地形状解析、目录导出，不依赖游戏 |
 
 ## 快速开始
 
@@ -61,7 +61,7 @@ Shapez2AIBridge (游戏内 mod 0.0.3)     ← 仅监听 127.0.0.1
 
 环境变量：`SHAPEZ2_BRIDGE_URL`（默认 `http://127.0.0.1:8765`）、`SHAPEZ2_AI_TIMEOUT`（秒，默认 15）、`SHAPEZ2_AI_CLIENT`（HUD 显示的客户端名，默认 `MCP Client`）；mod 端口可用 `SHAPEZ2_AI_PORT` 或 DLL 同目录 `bridge_config.json`（`{"port": 8765}`）覆盖。
 
-## MCP 工具（35 个）
+## MCP 工具（38 个）
 
 **少截图优先**：先用 `render_map`（ASCII 地图）/ `get_island_tiles` / `check_connections` / `trace_flow` 看状态，`capture_screenshot` 只在需要确认纯视觉疑点时使用。
 
@@ -98,6 +98,9 @@ Shapez2AIBridge (游戏内 mod 0.0.3)     ← 仅监听 127.0.0.1
 | `export_design` | **本地编排**：把实时区域内建筑导出为设计（坐标为最小角归零；`anchor_world` 记原始位置） | `id island_id` 或 `x0 y0 x1 y1`，`title category description tags z overwrite` |
 | `place_design` | **本地编排**：按锚点+旋转放置设计；先预检（地形/占用/可建/层）再调 `place_buildings`；`dry_run` 默认 true 只报告，有冲突时 `dry_run=false` 返回 `CONFLICT` 且不放置任何建筑 | `id x y z rotation dry_run force` |
 | `build_path` | **本地编排**：按正交折线路径规划/铺设传送带（`kind=belt`，从首点流向末点）或管道（`kind=pipe`）：直段 `Forward` + 拐角（`Left`/`LeftMirrored`）自动配旋转并逐格给出 `{x,y,z,rotation,definition}`；`dry_run` 默认 true 仅规划，false 调 `place_buildings` 实铺 | `kind points[{x,y}...] z dry_run force` |
+| `plan_bus` | **并行/多车道规划**：沿一条正交走廊一次生成 `lanes` 条平行带（或管），第 i 条向 `side`（left/right）偏移 `i*spacing`（拐角逐车道外扩/内缩）；`check` 默认 true 时对实时地形/占用/车道互叠做预检，被挡时自动尝试横向偏移 0,+1,-1,+2,-2…（`search` 半径）返回首个无冲突方案（`shift_used`/`candidates_tried`）；`dry_run=false` 一次性 `place_buildings` | `kind lanes points z spacing side shift search check dry_run force` |
+| `plan_merge` | **合流网络**：`lanes` 条同向平行带经 `Merger2To1L` + 拐角带级联合成 1 条；`direction` 支持 E/S/W/N 整体旋转；返回 `ports.lanes_enter`（各入口）与 `ports.exit`（合并出口）；同一预检 | `lanes x y z direction check dry_run force` |
+| `plan_split` | **分流网络**：1 条带经 `Splitter1To2L` + 拐角带级联扇出为 `lanes` 条；返回 `ports.entry` 与 `ports.lanes_exit`；同一预检 | `lanes x y z direction check dry_run force` |
 
 约定：
 - 坐标：全局瓦片坐标 `(x, y, z)`，`z` 为建筑层（0 起）；1 区块 = 20×20 瓦片。
@@ -133,7 +136,7 @@ dotnet build -c Release            # 默认引用 E:\shapez 2\shapez 2_Data\Mana
 ## 测试与实机验证
 
 ```powershell
-python -m unittest discover -s tests -t .      # 80 tests OK
+python -m unittest discover -s tests -t .      # 86 tests OK
 python tools\validate_designs.py              # 校验 knowledge/designs/
 ```
 
@@ -170,6 +173,9 @@ python tools\validate_designs.py              # 校验 knowledge/designs/
   - 红液：流体矿机(35) → 空间管链 → Hub 西侧接收端 `(-38,8)` rot0 → 弯管 `(-37,8)W+S` → `(-37,9)N+S` → `(-37,10)N+E` → 主管线 → Painter。
   - 产出：`CrCrCrCr`（红圆）+ `CrCr----`（红半圆）持续入 Hub，25 倍速约 1 个/秒；`Milestone_FluidPainting` 开始累积（CrCr---- 33+/1250，CrCrCrCr 67/2000）。
 - **修复 `check_connections`/`trace_flow` 实机失效**：`building_info` 返回的方向是全名（`East/South/West/North`），而 `world_view` 原来只认短名（`E/S/W/N`），导致实机审计时旋转被忽略、所有连接都被判 `no_facing_connector`。新增 `normalize_direction` 在入口归一化（短名/全名都接受），Hub 审计恢复：99 连接 / 16 未匹配（端口外发等）；新增回归单测。
+- **`plan_bus` / `plan_merge` / `plan_split`（v0.0.4 新增，本地编排）**：解决“只会单线 start→end”的问题——
+  - `plan_bus` 实机：8 条并行带（56 建筑）一次铺成，`check_connections` 审计 48 连接 / 仅 16 个端口端点未匹配；自动避障：名义走廊压到已有带行时返回 `tried=[{0:5},{1:0}]`、`shift_used=+1` 落到无冲突行。
+  - `plan_merge`/`plan_split` 实机：4 路 E/S 两种朝向各 14/18 建筑全部放置成功，审计除 5 个外部端口外 0 未匹配（全连接），单测另对 E/S/W/N 四向做连通性断言。
 - **`build_path`**（新增本地工具）：拐角旋转表用实机已验证的边（(9,9) Left rot2、(9,10) LeftMirrored rot1；(-37,8) PipeLeftMirrored rot0、(-37,9) Forward rot1、(-37,10) PipeLeft rot1）做单测；实机在 Hub 空白区铺设 8 格带（含 1 个拐角）全部成功并清理。
 - 调试脚本（不进版本库，位于 `.workbuddy/`）：`ui.py`（SendInput 键鼠）、`enter_game.py`（启动游戏 → 关掉「模组禁用成就」弹窗 → 主菜单「继续」→ 等会话就绪）。
 

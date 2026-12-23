@@ -140,6 +140,9 @@ class McpServerTests(unittest.TestCase):
             "export_design",
             "place_design",
             "build_path",
+            "plan_bus",
+            "plan_merge",
+            "plan_split",
         }
         self.assertEqual(set(tools), expected)
         for tool in tools.values():
@@ -638,6 +641,100 @@ class McpServerTests(unittest.TestCase):
         bad_rot = mcp_server.call_tool("place_design", {"id": "pair", "x": 0, "y": 0, "rotation": 9})
         self.assertEqual(self._payload(bad_rot)["error"]["code"], "INVALID_ARGS")
         unknown = mcp_server.call_tool("place_design", {"id": "pair", "x": 0, "y": 0, "bogus": 1})
+        self.assertEqual(self._payload(unknown)["error"]["code"], "INVALID_ARGS")
+
+    # ---- parallel bus / merge / split planners ----------------------------
+
+    _CASCADE_INFOS = {
+        "BeltDefaultForwardInternalVariant": {"tiles": [{"x": 0, "y": 0}], "connectors": [
+            {"x": 0, "y": 0, "direction": "W", "kind": "item_in"}, {"x": 0, "y": 0, "direction": "E", "kind": "item_out"}]},
+        "BeltDefaultLeftInternalVariantMirrored": {"tiles": [{"x": 0, "y": 0}], "connectors": [
+            {"x": 0, "y": 0, "direction": "W", "kind": "item_in"}, {"x": 0, "y": 0, "direction": "S", "kind": "item_out"}]},
+        "Merger2To1LInternalVariant": {"tiles": [{"x": 0, "y": 0}], "connectors": [
+            {"x": 0, "y": 0, "direction": "W", "kind": "item_in"}, {"x": 0, "y": 0, "direction": "N", "kind": "item_in"},
+            {"x": 0, "y": 0, "direction": "E", "kind": "item_out"}]},
+        "Splitter1To2LInternalVariant": {"tiles": [{"x": 0, "y": 0}], "connectors": [
+            {"x": 0, "y": 0, "direction": "W", "kind": "item_in"}, {"x": 0, "y": 0, "direction": "E", "kind": "item_out"},
+            {"x": 0, "y": 0, "direction": "N", "kind": "item_out"}]},
+    }
+
+    def test_offset_polyline_shifts_corners_per_side(self):
+        pts = [{"x": 0, "y": 0}, {"x": 6, "y": 0}, {"x": 6, "y": 4}]
+        self.assertEqual(mcp_server.offset_polyline(pts, 1), [(0, -1), (7, -1), (7, 4)])
+        self.assertEqual(mcp_server.offset_polyline(pts, -1), [(0, 1), (5, 1), (5, 4)])
+        with self.assertRaises(ValueError):
+            mcp_server.offset_polyline([{"x": 0, "y": 0}, {"x": 5, "y": 0}, {"x": 5, "y": -1}], 2)
+
+    def test_plan_bus_builds_parallel_lanes_with_corners(self):
+        result = mcp_server.call_tool("plan_bus", {"kind": "belt", "lanes": 3, "points": [{"x": 0, "y": 0}, {"x": 6, "y": 0}, {"x": 6, "y": 4}], "side": "left", "spacing": 1, "check": False})
+        payload = self._payload(result)
+        self.assertTrue(payload["ok"], payload)
+        self.assertEqual([l["offset"] for l in payload["lane_summary"]], [0, 1, 2])
+        self.assertEqual([l["path_length"] for l in payload["lane_summary"]], [11, 13, 15])
+        self.assertEqual(payload["item_count"], 39)
+        self.assertEqual(payload["bounds"], {"min_x": 0, "min_y": -2, "max_x": 8, "max_y": 4})
+        by = {(i["x"], i["y"]): i for i in payload["items"]}
+        # lane 0 turns E->S at (6,0) with the mirrored-left corner; lane 0 straight tiles at y=0
+        self.assertEqual((by[(6, 0)]["definition"], by[(6, 0)]["rotation"]), ("BeltDefaultLeftInternalVariantMirrored", 0))
+        self.assertEqual(sorted(y for (x, y) in by if x == 0), [-2, -1, 0])
+        # outer lanes extend further on the turn: lane 1 turns at (7,-1), lane 2 at (8,-2)
+        self.assertEqual(sorted(y for (x, y) in by if x == 8), [-2, -1, 0, 1, 2, 3, 4])
+        self.assertEqual((by[(7, -1)]["definition"], by[(7, -1)]["rotation"]), ("BeltDefaultLeftInternalVariantMirrored", 0))
+        no_place = [c for c in STATE.calls if c["body"]["action"] == "place_buildings"]
+        self.assertEqual(no_place, [])
+        bad = mcp_server.call_tool("plan_bus", {"kind": "belt", "lanes": 0, "points": [{"x": 0, "y": 0}, {"x": 1, "y": 0}]})
+        self.assertEqual(self._payload(bad)["error"]["code"], "INVALID_ARGS")
+        collapsed = mcp_server.call_tool("plan_bus", {"kind": "belt", "lanes": 2, "points": [{"x": 0, "y": 0}, {"x": 5, "y": 0}, {"x": 5, "y": -1}], "search": 0, "check": False})
+        self.assertTrue(collapsed["isError"])
+        self.assertEqual(self._payload(collapsed)["error"]["code"], "INVALID_ARGS")
+
+    def test_plan_bus_auto_shifts_to_conflict_free_candidate(self):
+        self._set_world([], terrain_rows=("....", "####", "####", "####"))
+        result = mcp_server.call_tool("plan_bus", {"kind": "belt", "lanes": 2, "points": [{"x": 0, "y": 0}, {"x": 3, "y": 0}], "side": "left"})
+        payload = self._payload(result)
+        self.assertTrue(payload["ok"], payload)
+        self.assertTrue(payload["valid"])
+        self.assertEqual(payload["shift_used"], -2)
+        self.assertEqual(payload["candidates_tried"], [
+            {"shift": 0, "conflict_count": 8}, {"shift": 1, "conflict_count": 8}, {"shift": -1, "conflict_count": 4},
+            {"shift": 2, "conflict_count": 8}, {"shift": -2, "conflict_count": 0}])
+        self.assertEqual(sorted({i["y"] for i in payload["items"]}), [1, 2])
+        self.assertEqual(payload["item_count"], 8)
+
+    def test_plan_bus_blocked_placement_is_rejected_without_placing(self):
+        self._set_world([], terrain_rows=("####",))
+        result = mcp_server.call_tool("plan_bus", {"kind": "belt", "lanes": 2, "points": [{"x": 0, "y": 0}, {"x": 3, "y": 0}], "search": 0, "dry_run": False})
+        self.assertTrue(result["isError"])
+        payload = self._payload(result)
+        self.assertEqual(payload["error"]["code"], "CONFLICT")
+        self.assertEqual([c for c in STATE.calls if c["body"]["action"] == "place_buildings"], [])
+
+    def test_plan_merge_split_networks_are_fully_connected(self):
+        for mode in ("merge", "split"):
+            for direction in ("E", "S", "W", "N"):
+                plan = mcp_server.plan_merge_split(mode, 4, 0, 0, 0, direction)
+                entities = [dict(it, id=str(i)) for i, it in enumerate(plan["items"])]
+                audit = mcp_server.world_view.analyze_connections(entities, self._CASCADE_INFOS)
+                bad = [u for u in audit["unmatched"] if u["reason"] != "empty_tile"]
+                self.assertEqual(bad, [], (mode, direction))
+        merge = mcp_server.plan_merge_split("merge", 4, 0, 0)
+        self.assertEqual(len(merge["items"]), 14)
+        self.assertEqual(len(merge["ports"]["lanes_enter"]), 4)
+        self.assertEqual(merge["ports"]["exit"], {"x": 5, "y": 3, "direction": "E"})
+        split = mcp_server.plan_merge_split("split", 4, 0, 0)
+        self.assertEqual(len(split["items"]), 18)
+        self.assertEqual(split["ports"]["entry"], {"x": -1, "y": 3, "direction": "E"})
+        self.assertEqual([e["x"] for e in split["ports"]["lanes_exit"]], [6, 6, 6, 6])
+
+    def test_plan_merge_tool_maps_and_validates(self):
+        result = mcp_server.call_tool("plan_merge", {"lanes": 3, "x": 2, "y": 1, "check": False})
+        payload = self._payload(result)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["item_count"], 7)
+        self.assertEqual(payload["anchor"], {"x": 2, "y": 1, "z": 0})
+        bad = mcp_server.call_tool("plan_split", {"lanes": 1, "x": 0, "y": 0, "check": False})
+        self.assertEqual(self._payload(bad)["error"]["code"], "INVALID_ARGS")
+        unknown = mcp_server.call_tool("plan_merge", {"lanes": 2, "x": 0, "y": 0, "bogus": 1})
         self.assertEqual(self._payload(unknown)["error"]["code"], "INVALID_ARGS")
 
 
