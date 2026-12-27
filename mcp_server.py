@@ -27,9 +27,14 @@ from typing import Any, Dict, List, Optional
 
 import designs
 import world_view
+import game_capabilities
+import shape_recipes
+import machine_routes
+import signal_devices
 
 SERVER_NAME = "shapez2-ai"
-SERVER_VERSION = "0.0.5"
+SERVER_VERSION = "0.0.8"
+RELEASE_VERSION = "0.0.1"
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 BRIDGE_URL = os.environ.get("SHAPEZ2_BRIDGE_URL", "http://127.0.0.1:8765").rstrip("/")
 HTTP_TIMEOUT = float(os.environ.get("SHAPEZ2_AI_TIMEOUT", "30"))
@@ -534,7 +539,10 @@ TOOLS: List[Dict[str, Any]] = [
         "last; kind='pipe' emits PipeForward/PipeLeft/LeftMirrored junctions. Waypoints are global tile coordinates {x, y}; each "
         "segment must be horizontal or vertical; U-turns and self-crossing are rejected. Returns per-tile items "
         "{x, y, z, rotation, definition}. dry_run defaults to true (plan only); set dry_run=false to place the whole path via "
-        "place_buildings (all-or-nothing per item, results listed). Existing buildings on the path make placement fail per tile.",
+        "place_buildings (all-or-nothing per item, results listed). Existing buildings on the path make placement fail per tile. "
+        "Preflight reports dangling head/tail transport connectors (orphan_count/orphan_endpoints) and refuses an actual placement "
+        "that would occupy another building's open exit without a compatible receiver (EXIT_BLOCKED) or leave an unconnected "
+        "route end (ORPHANED_ROUTE; pass allow_open_ends=true only for an intentional stub).",
         {
             "kind": {"type": "string", "enum": ["belt", "pipe"], "description": "Which transport family to build (default belt)."},
             "points": {
@@ -545,6 +553,8 @@ TOOLS: List[Dict[str, Any]] = [
             "z": {"type": "integer", "description": "Building layer (default 0)."},
             "dry_run": {"type": "boolean", "description": "Only plan and return the items (default true)."},
             "force": {"type": "boolean", "description": "Passed to place_buildings (default true)."},
+            "orphan_check": {"type": "boolean", "description": "Overlay with live buildings and check dangling transport ends / blocked exits (default true)."},
+            "allow_open_ends": {"type": "boolean", "description": "Allow intentional dangling path ends when actually placing (default false)."},
         },
         required=["points"],
     ),
@@ -641,6 +651,33 @@ TOOLS: List[Dict[str, Any]] = [
         required=["x", "y"],
     ),
     _tool(
+        "plan_overpass",
+        "Layered z-crossing (lift bridge) for 1..16 parallel lanes of belts or pipes in one call. Every lane climbs from base "
+        "layer z to z+1, runs `span` straight deck tiles on z+1 directly above the base-layer obstacle(s), then descends back "
+        "to z. (x,y) is lane 0's first bridged base-layer tile; lane i starts i*spacing tiles toward `side` (left default, "
+        "relative to travel `direction` E/S/W/N). Belts use Lift1UpForward/Lift1DownForward; pipes use PipeUpForward for both "
+        "directions (down lift placed on the base layer with rotation+2). Returns `top_z`, `lane_ports` (per-lane anchor, "
+        "entry and exit), `entry` (base-layer tile 2 steps before the lane anchor where the incoming stream must arrive INTO), "
+        "`exit` (base-layer tile just after the descending lift), bounds and items. The generated items leave the base-layer "
+        "tiles under the deck free for a perpendicular line on layer z. Live placement preflight is on by default; dry_run "
+        "default true, false places everything with one place_buildings.",
+        {
+            "kind": {"type": "string", "enum": ["belt", "pipe"], "description": "Lane medium (default belt)."},
+            "lanes": {"type": "integer", "description": "Parallel lanes 1..16 (default 1)."},
+            "span": {"type": "integer", "description": "Number of straight deck tiles on layer z+1, i.e. base-layer tiles bridged per lane (default 1, 1..64)."},
+            "x": {"type": "integer", "description": "Anchor x of lane 0's first bridged base-layer tile."},
+            "y": {"type": "integer", "description": "Anchor y of lane 0's first bridged base-layer tile."},
+            "direction": {"type": "string", "enum": ["E", "S", "W", "N"], "description": "Travel direction of all lanes (default E)."},
+            "z": {"type": "integer", "description": "Base building layer on the ground (default 0); deck sits on z+1."},
+            "spacing": {"type": "integer", "description": "Tile gap between adjacent lane anchors (default 1, 1..16)."},
+            "side": {"type": "string", "enum": ["left", "right"], "description": "Side from the travel direction toward which extra lanes extend (default left)."},
+            "check": {"type": "boolean", "description": "Run live placement preflight across layer z and z+1 (default true)."},
+            "dry_run": {"type": "boolean", "description": "Plan only (default true). false = place via place_buildings."},
+            "force": {"type": "boolean", "description": "Passed to place_buildings (default true)."},
+        },
+        required=["x", "y"],
+    ),
+    _tool(
         "measure_throughput",
         "Measure live throughput over a time window by sampling twice `seconds` apart. Targets: nothing/hub -> get_goals "
         "hub_stored deltas (delivery rate per shape); x,y (+z) -> flow_probe of that building tile (e.g. a belt, extractor, "
@@ -656,6 +693,132 @@ TOOLS: List[Dict[str, Any]] = [
             "chunk_x": {"type": "integer", "description": "Space chunk x to sample (with chunk_y)."},
             "chunk_y": {"type": "integer", "description": "Space chunk y."},
         },
+    ),
+    _tool(
+        "audit_game_tools",
+        "Whitebox coverage audit of gameplay tools: scanned C# tool simulation classes (authoritative source:line), the runtime building catalog mapped into capability families, and the exact MCP tools available for each family. Use refresh=true to re-scan the exported game source; otherwise reads knowledge/audit/game_tools.json. Returns coverage_level dedicated_geometry_planners+generic or generic_only, plus explicit configuration/verification gaps. Generic placement is never reported as a dedicated recipe, signal-logic or train control implementation.",
+        {
+            "refresh": {"type": "boolean", "description": "Re-scan exported C# and rebuild the checked-in audit report (default false: load snapshot)."},
+            "source_root": {"type": "string", "description": "Exported Scripts directory or its parent (only with refresh; defaults to SHAPEZ2_EXPORT_ROOT)."},
+            "family": {"type": "string", "description": "Optional capability family filter, e.g. belts_transport, fluids, signals_logic."},
+            "include_types": {"type": "boolean", "description": "Include whitebox simulation type records with source:line evidence (default false)."},
+            "include_definitions": {"type": "boolean", "description": "Include per-family runtime building definition ids (default false)."},
+        },
+    ),
+    _tool(
+        "find_game_tools",
+        "Find gameplay tools/buildings by need, name, family or definition, with purpose, typical usage, explicit MCP support level and gaps. Covers every runtime building group, including tools not yet unlocked and virtual/internal variants. Generic placement is labelled generic_only, not dedicated recipe/configuration support. Set live=true to overlay current-save availability from the game's own AllowBuildingGroup rule; it is read-only and unavailable offline.",
+        {
+            "query": {"type": "string", "description": "Optional space-separated search words across Chinese/English labels, purpose, tags and definitions, e.g. '切割' or 'stacker'."},
+            "family": {"type": "string", "description": "Optional family: belts_transport, shape_processing, fluids, signals_logic, extraction_storage, trains_space, sandbox_sources, other."},
+            "group": {"type": "string", "description": "Exact runtime building group id (e.g. StackerDefaultVariant)."},
+            "definition": {"type": "string", "description": "Exact runtime definition id (e.g. StackerDefaultInternalVariant)."},
+            "support": {"type": "string", "enum": ["dedicated", "generic"], "description": "Filter by MCP support level prefix."},
+            "requested_dedicated": {"type": "boolean", "description": "Filter groups the user explicitly requested for dedicated MCP support."},
+            "unlocked": {"type": "boolean", "description": "With live=true, filter by current-save building-group availability (available vs locked/unavailable)."},
+        },
+    ),
+     _tool(
+         "plan_goal_recipes",
+         "Read the active research goals (or a supplied offline goals snapshot), decode target shape codes and run the bounded basic recipe planner for each unfinished cost. Supports one/two-layer stack goals; complex shapes return UNSUPPORTED_COMPLEX_RECIPE. Read-only: never places buildings or claims unlock/port verification.",
+         {
+             "goals": {"type": "object", "description": "Optional fixed get_goals result or full {ok,result:{...}} envelope for offline reproducible planning."},
+             "resources": {"type": "array", "items": {"type": "string"}, "description": "Available raw shapes; omitted = cached live_resources.json."},
+             "colors": {"type": "array", "items": {"type": "string"}, "description": "Available fluid color letters."},
+             "include_done": {"type": "boolean", "description": "Include already-completed research costs (default false)."},
+             "max_targets": {"type": "integer", "description": "Target evaluation cap (default 20, max 100)."},
+             "max_steps": {"type": "integer", "description": "Bounded recipe depth (default 8)."},
+             "max_states": {"type": "integer", "description": "State cap (default 1500, max 10000)."},
+         },
+     ),
+    _tool(
+        "query_shape_recipe",
+        "Offline shape algebra checked against the exported game scripts. action=analyze describes layers; rotate turns each quadrant clockwise by amount (-1, 0, 1, 2); cut returns full-cutter left/right (or HalfCutter right only) with original quadrant positions; stack appends upper above lower; paint applies a uniform fluid color to one layer. This is a recipe model, not a placement guarantee.",
+        {
+            "action": {"type": "string", "enum": ["analyze", "rotate", "cut", "stack", "paint"], "description": "Shape operation to query."},
+            "shape": {"type": "string", "description": "Bottom-first shape code, layers separated by colon, e.g. RbRbRbRb:CrCrCrCr."},
+            "upper": {"type": "string", "description": "Upper shape for action=stack."},
+            "amount": {"type": "integer", "enum": [-1, 0, 1, 2], "description": "Clockwise quarter-turn count for rotate (default 1)."},
+            "mode": {"type": "string", "enum": ["full", "half"], "description": "Cutter kind for cut (default full)."},
+            "side": {"type": "string", "enum": ["left", "right"], "description": "Full cutter output half (default right); half cutter only permits right."},
+            "color": {"type": "string", "description": "One fluid color letter for paint, e.g. r or b."},
+        },
+        required=["action", "shape"],
+    ),
+    _tool(
+        "plan_shape_recipe",
+        "Find a bounded offline recipe from raw one-layer shapes (and optional fluid colors) to a target shape. Returns an execution-ordered dataflow of extract/rotate/cut/stack/paint operations and machine definitions, or NO_RECIPE_PATH with limits and reached sample. Does not verify unlocks, orientation, port wiring, rates, or live availability.",
+        {
+            "target": {"type": "string", "description": "Desired bottom-first shape code."},
+            "resources": {"type": "array", "items": {"type": "string"}, "description": "Available raw shapes; omitted = shapes in cached live_resources.json."},
+            "colors": {"type": "array", "items": {"type": "string"}, "description": "Available fluid color letters for optional uniform one-layer painting."},
+            "max_steps": {"type": "integer", "description": "Bounded transform depth (default 8)."},
+            "max_states": {"type": "integer", "description": "State cap (default 1500, max 10000)."},
+        },
+        required=["target"],
+    ),
+    _tool(
+        "plan_machine_connection",
+        "Plan a short same-layer belt connection between two placed/planned machines using live typed ports (item_out -> item_in), directional flow tracing and collision/orphan preflight. Use explicit source_port/sink_port for cutter/stacker ports; via bends are checked for direction. Machine coordinates are read-only descriptors here. dry_run=false places the whole verified plan only when preflight is clean. Not a general routing solver; lifts/other layers and fluid/duct links are unsupported.",
+        {
+            "source": {"type": "object", "description": "Placed machine descriptor: {definition,x,y,z?,rotation?}. No RPC placement is done for the descriptors."},
+            "sink": {"type": "object", "description": "Placed machine descriptor: {definition,x,y,z?,rotation?}."},
+            "source_port": {"type": ["string", "integer"], "description": "Optional source item output role or raw connector index when ambiguous (e.g. cutter left/right, stacker output)."},
+            "sink_port": {"type": ["string", "integer"], "description": "Optional sink item input role or raw connector index (e.g. cutter input, stacker lower/upper)."},
+            "via": {"type": "array", "description": "Optional orthogonally connected intermediate {x,y,z?} points on the same belt layer.", "items": {"type": "object"}},
+            "check": {"type": "boolean", "description": "Run collision/orphan preflight (default true)."},
+            "dry_run": {"type": "boolean", "description": "Default true. false places endpoints + belts together after zero-conflict, zero-orphan preflight."},
+            "force": {"type": "boolean", "description": "Passed to place_buildings after preflight passes (default true)."},
+        },
+        required=["source", "sink"],
+    ),
+    _tool(
+        "plan_extractor_connection",
+        "Plan an extractor on a shape resource patch and a typed directional belt to a consuming machine. Reads live resource patch bounds from get_resources for the anchor, then uses the same preflight/tracing as plan_machine_connection. Refuses NOT_ON_RESOURCE, wrong/missing ports and blocked or orphan routes. dry_run=false places extractor and belts together only after clean preflight. Does not claim live throughput.",
+        {
+            "x": {"type": "integer", "description": "Extractor anchor tile x."},
+            "y": {"type": "integer", "description": "Extractor anchor tile y."},
+            "z": {"type": "integer", "description": "Extractor/belt layer (default 0)."},
+            "rotation": {"type": ["integer", "string"], "description": "Extractor rotation 0..3 or E,S,W,N (default 0)."},
+            "resource": {"type": "string", "description": "Optional expected canonical resource shape to disambiguate overlapping resource patches."},
+            "sink": {"type": "object", "description": "Placed consumer descriptor {definition,x,y,z?,rotation?}."},
+            "sink_port": {"type": ["string", "integer"], "description": "Optional item input role/index when ambiguous (e.g. stacker lower/upper)."},
+            "via": {"type": "array", "description": "Optional orthogonally connected same-layer waypoints.", "items": {"type": "object"}},
+            "check": {"type": "boolean", "description": "Run collision/orphan preflight (default true)."},
+            "dry_run": {"type": "boolean", "description": "Default true; false places verified plan together."},
+            "force": {"type": "boolean", "description": "Passed to place_buildings after preflight passes (default true)."},
+        },
+        required=["x", "y", "sink"],
+    ),
+    _tool(
+        "plan_cutter",
+        "Dedicated full or half cutter planner. Returns live rotated item ports and optional shape effects (full: explicit left/right providers; half: right-only, left discarded). With optional feed_from and outputs, plans typed belt connections around one cutter, preflights shared graph and only places if all zero-conflict/zero-orphan. Without routes it plans (or places) just the cutter. Not general routing; live success/throughput is not implied.",
+        {
+            "mode": {"type": "string", "enum": ["full", "full_mirrored", "half"], "description": "Cutter variant (default full). full_mirrored is the rotated/mirrored footprint variant, not a recipe rotation."},
+            "rotation": {"type": "integer", "description": "Rotation 0..3 E,S,W,N (default 0)."},
+            "input_shape": {"type": "string", "description": "Optional shape code for predicted left/right shape effects."},
+            "x": {"type": "integer", "description": "Cutter origin x (default 0)."},
+            "y": {"type": "integer", "description": "Cutter origin y (default 0)."},
+            "z": {"type": "integer", "description": "Cutter layer (default 0)."},
+            "feed_from": {"type": "object", "description": "Optional upstream machine {machine:{definition,x,y,z?,rotation?},port?,via?}; connects into cutter input."},
+            "outputs": {"type": "array", "description": "Optional [role,machine,port?,via?] objects. role=left/right for full; only right for half.", "items": {"type": "object"}},
+            "check": {"type": "boolean", "description": "Run collision/orphan preflight (default true)."},
+            "dry_run": {"type": "boolean", "description": "Default true; false places verified network together."},
+            "force": {"type": "boolean", "description": "Passed to place_buildings after preflight passes (default true)."},
+        },
+        required=[],
+    ),
+    _tool(
+        "inspect_display",
+        "Read-only DisplayDefault single-tile readback at an occupied coordinate. Returns the runtime DisplaySimulation.LastInput signal (type, text, truthy, value when present). This device has no persistent writable configuration; instead of inventing a setting it explicitly reports that boundary. Wrong building, absent simulation or bridge errors return structured failures.",
+        {"x": {"type": "integer", "description": "Global tile x of the placed display."}, "y": {"type": "integer", "description": "Global tile y."}, "z": {"type": "integer", "description": "Building layer (default 0)."}},
+        required=["x", "y"],
+    ),
+    _tool(
+        "inspect_controlled_signal_receiver",
+        "Read-only ControlledSignalReceiver runtime readback (plain or Mirrored definition). Returns LastControlSignal and LastOutputSignal and the raw opaque GlobalSignalReceiverConfiguration.ChannelId.Uid (no inferred channel type/index). That legacy field is not used by this simulation: the control signal dynamically selects the output channel. No static write is offered because it would not retarget output. Requires the v0.0.6 bridge signal_probe; wrong definitions and absent fields return explicit errors.",
+        {"x": {"type": "integer", "description": "Global tile x of the placed controlled receiver."}, "y": {"type": "integer", "description": "Global tile y."}, "z": {"type": "integer", "description": "Building layer (default 0)."}},
+        required=["x", "y"],
     ),
 ]
 
@@ -713,12 +876,23 @@ TOOL_ARG_KEYS = {
     "get_design": ["id", "render"],
     "export_design": ["id", "title", "category", "description", "tags", "island_id", "x0", "y0", "x1", "y1", "z", "overwrite"],
     "place_design": ["id", "x", "y", "z", "rotation", "dry_run", "force"],
-    "build_path": ["kind", "points", "z", "dry_run", "force"],
+    "build_path": ["kind", "points", "z", "dry_run", "force", "orphan_check", "allow_open_ends"],
     "plan_bus": ["kind", "lanes", "demand", "lane_rate", "points", "z", "spacing", "side", "shift", "search", "check", "dry_run", "force"],
     "plan_merge": ["lanes", "x", "y", "z", "direction", "check", "dry_run", "force"],
     "plan_split": ["lanes", "x", "y", "z", "direction", "check", "dry_run", "force"],
     "plan_parallel_line": ["lanes", "demand", "lane_rate", "x", "y", "bus_length", "direction", "z", "shift", "search", "check", "dry_run", "force"],
+    "plan_overpass": ["kind", "lanes", "span", "x", "y", "direction", "z", "spacing", "side", "check", "dry_run", "force"],
     "measure_throughput": ["seconds", "x", "y", "z", "chunk_x", "chunk_y"],
+    "audit_game_tools": ["refresh", "source_root", "family", "include_types", "include_definitions"],
+    "find_game_tools": ["query", "family", "group", "definition", "support", "requested_dedicated", "unlocked", "live"],
+    "query_shape_recipe": ["action", "shape", "upper", "amount", "mode", "side", "color"],
+    "plan_shape_recipe": ["target", "resources", "colors", "max_steps", "max_states"],
+    "plan_goal_recipes": ["goals", "resources", "colors", "include_done", "max_targets", "max_steps", "max_states"],
+    "plan_machine_connection": ["source", "sink", "source_port", "sink_port", "via", "check", "dry_run", "force"],
+    "plan_extractor_connection": ["x", "y", "z", "rotation", "resource", "sink", "sink_port", "via", "check", "dry_run", "force"],
+    "plan_cutter": ["mode", "rotation", "input_shape", "x", "y", "z", "feed_from", "outputs", "check", "dry_run", "force"],
+    "inspect_display": ["x", "y", "z"],
+    "inspect_controlled_signal_receiver": ["x", "y", "z"],
 }
 
 # --------------------------------------------------------------------------- #
@@ -1076,6 +1250,7 @@ def _call_check_connections(arguments: Optional[Dict[str, Any]]) -> Dict[str, An
                 scope_ids.add(str(b.get("id")))
     infos, info_warnings = _collect_infos({b.get("definition") for b in buildings})
     audit = world_view.analyze_connections(buildings, infos)
+    orphan_report = world_view.analyze_orphans(buildings, infos, scope_ids)
     connections = []
     for c in audit["connections"]:
         f_id, t_id = str(c["from"]["id"]), str(c["to"]["id"])
@@ -1105,7 +1280,12 @@ def _call_check_connections(arguments: Optional[Dict[str, Any]]) -> Dict[str, An
         "connector_count": connector_count, "connection_count": len(connections),
         "connections": connections, "unmatched_count": len(unmatched), "unmatched": unmatched,
         "all_connected": len(unmatched) == 0, "nodes": labels,
-        "warnings": _dedupe_warnings(info_warnings + audit["warnings"]),
+        "orphan_count": orphan_report["orphan_count"],
+        "orphan_building_count": orphan_report["orphan_building_count"],
+        "orphan_roles": orphan_report["orphan_roles"],
+        "orphan_free": orphan_report["orphan_free"],
+        "orphan_endpoints": orphan_report["orphan_endpoints"],
+        "warnings": _dedupe_warnings(info_warnings + audit["warnings"] + orphan_report["warnings"]),
     }
     return _tool_text(payload)
 
@@ -1491,11 +1671,31 @@ def _call_build_path(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         return _tool_error("INVALID_ARGS", str(exc))
     dry_run = args.get("dry_run", True)
     dry_run = True if dry_run is None else bool(dry_run)
+    orphan_check = args.get("orphan_check", True)
+    orphan_check = True if orphan_check is None else bool(orphan_check)
+    allow_open_ends = bool(args.get("allow_open_ends", False))
     payload: Dict[str, Any] = {
         "ok": True, "kind": kind, "z": z, "dry_run": dry_run,
         "path_length": plan["path_length"], "turns": plan["turns"],
         "items": plan["items"],
     }
+    if orphan_check:
+        check, warnings, touched = _preflight_entities(plan["items"])
+        exit_conflicts = [c for c in (check or {}).get("conflicts", []) if c.get("reason") == "blocks_exit"]
+        payload.update({
+            "orphan_count": int((check or {}).get("orphan_count", 0)),
+            "orphan_endpoints": (check or {}).get("orphan_endpoints", []),
+            "orphan_free": (check or {}).get("orphan_free", None),
+            "orphan_roles": (check or {}).get("orphan_roles", {"head": 0, "tail": 0, "junction": 0}),
+            "exit_conflict_count": len(exit_conflicts), "exit_conflicts": exit_conflicts,
+            "warnings": warnings, "islands_checked": touched,
+        })
+        if exit_conflicts and not dry_run:
+            payload.update({"ok": False, "error": {"code": "EXIT_BLOCKED", "message": "%d existing exit(s) would be blocked; nothing was placed" % len(exit_conflicts)}})
+            return _tool_text(payload, is_error=True)
+        if payload["orphan_count"] and not dry_run and not allow_open_ends:
+            payload.update({"ok": False, "error": {"code": "ORPHANED_ROUTE", "message": "%d dangling transport endpoint(s); connect both ends or pass allow_open_ends=true" % payload["orphan_count"]}})
+            return _tool_text(payload, is_error=True)
     if dry_run:
         return _tool_text(payload)
     force = args.get("force", True)
@@ -1524,6 +1724,10 @@ _BELT_CORNER_LEFT = "BeltDefaultLeftInternalVariant"
 _BELT_CORNER_MIRRORED = "BeltDefaultLeftInternalVariantMirrored"
 _MERGER_DEF = "Merger2To1LInternalVariant"
 _SPLITTER_DEF = "Splitter1To2LInternalVariant"
+_LIFT1_UP_FORWARD = "Lift1UpForwardInternalVariant"
+_LIFT1_DOWN_FORWARD = "Lift1DownForwardInternalVariant"
+_PIPE_FORWARD = "PipeForwardInternalVariant"
+_PIPE_UP_FORWARD = "PipeUpForwardInternalVariant"
 
 
 def offset_polyline(points: Any, offset: int) -> List[Any]:
@@ -1603,6 +1807,68 @@ def plan_bus(kind: str, lanes: int, points: Any, z: int = 0, spacing: int = 1, s
     return {"lanes": lane_list, "items": items, "bounds": bounds}
 
 
+def plan_overpass(kind: str, lanes: int, x: int, y: int, direction: str = "E", span: int = 1, z: int = 0,
+                  spacing: int = 1, side: str = "left") -> Dict[str, Any]:
+    """Plan a layered z-crossing: each lane climbs at anchor-d, runs `span` deck tiles on z+1, descends at anchor+span*d.
+
+    (x, y) is lane 0's first bridged base-layer tile. Base-layer tiles under the deck stay free for another line.
+    """
+    if kind not in ("belt", "pipe"):
+        raise ValueError("kind must be 'belt' or 'pipe'")
+    for name, val, lo, hi in (("lanes", lanes, 1, 16), ("span", span, 1, 64), ("spacing", spacing, 1, 16)):
+        if not isinstance(val, int) or isinstance(val, bool) or val < lo or val > hi:
+            raise ValueError("%s must be %d..%d" % (name, lo, hi))
+    for name, val in (("x", x), ("y", y)):
+        if not isinstance(val, int) or isinstance(val, bool):
+            raise ValueError("%s must be an integer" % name)
+    if not isinstance(z, int) or isinstance(z, bool) or z < 0:
+        raise ValueError("z must be a non-negative integer")
+    if direction not in _DIR_INDEX:
+        raise ValueError("direction must be one of E, S, W, N")
+    if side not in ("left", "right"):
+        raise ValueError("side must be 'left' or 'right'")
+    rot = _DIR_INDEX[direction]
+    dx, dy = _PATH_DIRS[direction]
+    nx, ny = _LEFT_NORMALS[direction]
+    sign = 1 if side == "left" else -1
+    top_z = z + 1
+    items: List[Dict[str, Any]] = []
+    lane_ports: List[Dict[str, Any]] = []
+    for i in range(lanes):
+        offset = sign * i * spacing
+        ax, ay = x + nx * offset, y + ny * offset
+        if kind == "belt":
+            items.append({"x": ax - dx, "y": ay - dy, "z": z, "rotation": rot, "definition": _LIFT1_UP_FORWARD})
+            for step in range(span):
+                items.append({"x": ax + dx * step, "y": ay + dy * step, "z": top_z, "rotation": rot, "definition": _BELT_FORWARD})
+            items.append({"x": ax + dx * span, "y": ay + dy * span, "z": top_z, "rotation": rot, "definition": _LIFT1_DOWN_FORWARD})
+        else:
+            items.append({"x": ax - dx, "y": ay - dy, "z": z, "rotation": rot, "definition": _PIPE_UP_FORWARD})
+            deck_rot = 0 if direction in ("E", "W") else 1
+            for step in range(span):
+                items.append({"x": ax + dx * step, "y": ay + dy * step, "z": top_z, "rotation": deck_rot, "definition": _PIPE_FORWARD})
+            # PipeUpForward occupies local z 0..1, so the descending lift sits at base z rotated 180 degrees.
+            items.append({"x": ax + dx * span, "y": ay + dy * span, "z": z, "rotation": (rot + 2) % 4, "definition": _PIPE_UP_FORWARD})
+        lane_ports.append({
+            "lane": i, "offset": offset, "anchor": {"x": ax, "y": ay, "z": z},
+            "entry": {"x": ax - 2 * dx, "y": ay - 2 * dy, "z": z, "direction": direction},
+            "exit": {"x": ax + (span + 1) * dx, "y": ay + (span + 1) * dy, "z": z, "direction": direction},
+        })
+    xs = [it["x"] for it in items]
+    ys = [it["y"] for it in items]
+    return {
+        "kind": kind, "lanes": lanes, "span": span, "spacing": spacing, "side": side, "direction": direction,
+        "z": z, "top_z": top_z, "anchor": {"x": x, "y": y, "z": z},
+        "items": items, "lane_ports": lane_ports,
+        "entry": dict(lane_ports[0]["entry"]), "exit": dict(lane_ports[0]["exit"]),
+        "bounds": {"min_x": min(xs), "min_y": min(ys), "max_x": max(xs), "max_y": max(ys)},
+        "port_note": ("each lane's `entry` is the base-layer (z) tile before its ascending lift where the incoming stream must "
+                      "already arrive INTO (an existing belt/pipe tile whose output feeds the lift; not generated); its `exit` is "
+                      "the base-layer tile right after the descending lift (place the next belt/pipe or consumer there); base-layer "
+                      "tiles under the elevated deck are left unoccupied for a crossing line on layer z"),
+    }
+
+
 def _preflight_entities(entities: List[Dict[str, Any]]) -> Any:
     """Check planned placements against live terrain / occupied tiles / each other.
 
@@ -1640,7 +1906,19 @@ def _preflight_entities(entities: List[Dict[str, Any]]) -> Any:
     terrain, layers_available = world_view.terrain_lookup(responses)
     owner = world_view.tile_owners(existing, infos)
     check = world_view.placement_conflicts(entities, infos, terrain, layers_available, owner=owner)
-    warnings = _dedupe_warnings(warnings + check["warnings"])
+    # 1) Never let a new route sit on an open output of another building.
+    exit_check = world_view.exit_block_conflicts(existing, entities, infos)
+    check["conflicts"].extend(exit_check["conflicts"])
+    check["conflict_count"] += exit_check["conflict_count"]
+    # 2) Report dangling first/last transport connectors after overlaying existing links.
+    tagged = [dict(e, id="__planned_%d__" % i) for i, e in enumerate(entities)]
+    orphan_report = world_view.analyze_orphans(existing + tagged, infos, {e["id"] for e in tagged})
+    check["orphan_endpoints"] = orphan_report["orphan_endpoints"]
+    check["orphan_count"] = orphan_report["orphan_count"]
+    check["orphan_building_count"] = orphan_report["orphan_building_count"]
+    check["orphan_roles"] = orphan_report["orphan_roles"]
+    check["orphan_free"] = orphan_report["orphan_free"]
+    warnings = _dedupe_warnings(warnings + check["warnings"] + exit_check["warnings"] + orphan_report["warnings"])
     return check, warnings, touched
 
 
@@ -1727,6 +2005,10 @@ def _call_plan_bus(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "ok": True, "kind": kind, "lanes": lanes, "spacing": spacing, "side": side,
         "shift_used": chosen["shift"], "candidates_tried": tried, "valid": valid,
         "conflict_count": conflict_count, "conflicts": (check or {}).get("conflicts", []),
+        "orphan_count": int((check or {}).get("orphan_count", 0)),
+        "orphan_endpoints": (check or {}).get("orphan_endpoints", []),
+        "orphan_free": (check or {}).get("orphan_free", None),
+        "orphan_roles": (check or {}).get("orphan_roles", {"head": 0, "tail": 0, "junction": 0}),
         "item_count": len(plan["items"]), "bounds": plan["bounds"],
         "lane_summary": [{"lane": ln["lane"], "offset": ln["offset"], "path_length": ln["path_length"], "turns": ln["turns"]} for ln in plan["lanes"]],
         "items": plan["items"], "warnings": chosen["warnings"], "islands_checked": chosen["touched"],
@@ -1864,6 +2146,10 @@ def _call_plan_merge_split(mode: str, arguments: Optional[Dict[str, Any]]) -> Di
     payload: Dict[str, Any] = {
         "ok": True, "mode": mode, "lanes": lanes, "anchor": {"x": x, "y": y, "z": z}, "direction": direction,
         "valid": valid, "conflict_count": conflict_count, "conflicts": (check or {}).get("conflicts", []),
+        "orphan_count": int((check or {}).get("orphan_count", 0)),
+        "orphan_endpoints": (check or {}).get("orphan_endpoints", []),
+        "orphan_free": (check or {}).get("orphan_free", None),
+        "orphan_roles": (check or {}).get("orphan_roles", {"head": 0, "tail": 0, "junction": 0}),
         "item_count": len(plan["items"]), "items": plan["items"], "ports": plan["ports"],
         "bounds": plan["bounds"], "dry_run": dry_run, "warnings": warnings, "islands_checked": touched,
     }
@@ -2098,6 +2384,10 @@ def _call_plan_parallel_line(arguments: Optional[Dict[str, Any]]) -> Dict[str, A
         "ok": True, "lanes": lanes, "bus_length": bus_length, "direction": direction,
         "anchor": {"x": x, "y": y, "z": z}, "shift_used": chosen["shift"], "candidates_tried": tried,
         "valid": valid, "conflict_count": conflict_count, "conflicts": (check or {}).get("conflicts", []),
+        "orphan_count": int((check or {}).get("orphan_count", 0)),
+        "orphan_endpoints": (check or {}).get("orphan_endpoints", []),
+        "orphan_free": (check or {}).get("orphan_free", None),
+        "orphan_roles": (check or {}).get("orphan_roles", {"head": 0, "tail": 0, "junction": 0}),
         "entry": plan["entry"], "exit": plan["exit"], "port_note": plan["port_note"],
         "item_count": len(plan["items"]), "items": plan["items"], "bounds": plan["bounds"],
         "warnings": chosen["warnings"], "islands_checked": chosen["touched"], "dry_run": dry_run,
@@ -2120,6 +2410,576 @@ def _call_plan_parallel_line(arguments: Optional[Dict[str, Any]]) -> Dict[str, A
     return _tool_text(payload)
 
 
+def _call_plan_overpass(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("plan_overpass", arguments)
+        x = _int_arg(args, "x")
+        y = _int_arg(args, "y")
+        lanes = _int_arg(args, "lanes", 1)
+        span = _int_arg(args, "span", 1)
+        z = _int_arg(args, "z", 0)
+        spacing = _int_arg(args, "spacing", 1)
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    if x is None or y is None:
+        return _tool_error("INVALID_ARGS", "x and y (anchor tile) are required")
+    kind = args.get("kind") or "belt"
+    direction = args.get("direction") or "E"
+    side = args.get("side") or "left"
+    try:
+        plan = plan_overpass(kind, lanes, x, y, direction, span, z, spacing, side)
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    check_enabled = args.get("check", True)
+    check_enabled = True if check_enabled is None else bool(check_enabled)
+    dry_run = args.get("dry_run", True)
+    dry_run = True if dry_run is None else bool(dry_run)
+    force = args.get("force", True)
+    force = True if force is None else bool(force)
+    if check_enabled:
+        check, warnings, touched = _preflight_entities(plan["items"])
+    else:
+        check, warnings, touched = None, [], []
+    conflict_count = 0 if check is None else int(check.get("conflict_count", 0))
+    valid = check is None or conflict_count == 0
+    payload: Dict[str, Any] = {
+        "ok": True, "kind": kind, "lanes": lanes, "span": span, "spacing": spacing, "side": side,
+        "direction": direction, "anchor": plan["anchor"], "z": z, "top_z": plan["top_z"],
+        "lane_ports": plan["lane_ports"], "entry": plan["entry"], "exit": plan["exit"],
+        "port_note": plan["port_note"], "valid": valid, "conflict_count": conflict_count,
+        "conflicts": (check or {}).get("conflicts", []), "item_count": len(plan["items"]), "items": plan["items"],
+        "orphan_count": int((check or {}).get("orphan_count", 0)),
+        "orphan_endpoints": (check or {}).get("orphan_endpoints", []),
+        "orphan_free": (check or {}).get("orphan_free", None),
+        "orphan_roles": (check or {}).get("orphan_roles", {"head": 0, "tail": 0, "junction": 0}),
+        "bounds": plan["bounds"], "warnings": warnings, "islands_checked": touched, "dry_run": dry_run,
+    }
+    if dry_run:
+        return _tool_text(payload)
+    if not valid:
+        payload["ok"] = False
+        payload["error"] = {"code": "CONFLICT", "message": "%d placement conflict(s); nothing was placed" % conflict_count}
+        return _tool_text(payload, is_error=True)
+    response = _rpc("place_buildings", {"items": plan["items"], "force": force})
+    if not response.get("ok"):
+        payload["ok"] = False
+        payload["error"] = response.get("error") or {"code": "INTERNAL", "message": "place_buildings failed"}
+        return _tool_text(payload, is_error=True)
+    result = response.get("result") or {}
+    payload["succeeded"] = result.get("succeeded")
+    payload["failed"] = result.get("failed")
+    payload["results"] = result.get("results")
+    return _tool_text(payload)
+
+
+def _call_audit_game_tools(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Read or refresh the whitebox gameplay-tool inventory and MCP coverage matrix."""
+    try:
+        args = _clean_args("audit_game_tools", arguments)
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    root = os.path.dirname(os.path.abspath(__file__))
+    report_path = os.path.join(root, "knowledge", "audit", "game_tools.json")
+    refresh = bool(args.get("refresh", False))
+    from tools import audit_game_tools as audit_mod
+    if refresh or not os.path.isfile(report_path):
+        source_root = args.get("source_root") or os.environ.get("SHAPEZ2_EXPORT_ROOT") or audit_mod.DEFAULT_EXPORT_ROOT
+        try:
+            with open(os.path.join(root, "knowledge", "catalog", "buildings.json"), "r", encoding="utf-8") as fh:
+                catalog_snapshot = json.load(fh)
+            report = audit_mod.build_report(source_root, catalog_snapshot, [t["name"] for t in TOOLS], SERVER_VERSION)
+        except FileNotFoundError as exc:
+            return _tool_error("WHITEBOX_UNAVAILABLE", str(exc))
+        if refresh:
+            audit_mod.write_report(report, os.path.dirname(report_path))
+    else:
+        try:
+            with open(report_path, "r", encoding="utf-8") as fh:
+                report = json.load(fh)
+        except (OSError, ValueError) as exc:
+            return _tool_error("AUDIT_REPORT_INVALID", str(exc))
+    coverage = report.get("coverage") or {}
+    family = args.get("family")
+    if family is not None and family not in coverage:
+        return _tool_error("INVALID_ARGS", "unknown family %r; choose one of %s" % (family, ", ".join(sorted(coverage))))
+    selected = {family: coverage[family]} if family is not None else coverage
+    compact = {}
+    for name, entry in selected.items():
+        c = dict(entry)
+        if not args.get("include_definitions", False):
+            c.pop("runtime_definitions", None)
+        compact[name] = c
+    payload: Dict[str, Any] = {
+        "ok": True, "schema": report.get("schema"), "generated_at": report.get("generated_at"),
+        "release_version": RELEASE_VERSION, "server_version": SERVER_VERSION, "summary": report.get("summary"), "coverage": compact,
+        "gaps": report.get("gaps"), "authority": report.get("authority"),
+        "report_file": "knowledge/audit/game_tools.json",
+        "note": "whitebox tool_simulations are implementation classes, not one-to-one runtime definitions; count/family coverage does not prove recipe or parameter fidelity.",
+    }
+    if args.get("include_types", False):
+        types = (report.get("whitebox") or {}).get("tool_simulations") or []
+        payload["tool_simulations"] = [t for t in types if family is None or t.get("family") == family]
+    return _tool_text(payload)
+
+
+
+def _call_find_game_tools(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Search the curated capability guide, optionally overlaying real save availability."""
+    try:
+        args = _clean_args("find_game_tools", arguments)
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    for key in ("query", "family", "group", "definition"):
+        if key in args and not isinstance(args[key], str):
+            return _tool_error("INVALID_ARGS", key + " must be a string")
+    for key in ("live", "unlocked", "requested_dedicated"):
+        if key in args and not isinstance(args[key], bool):
+            return _tool_error("INVALID_ARGS", key + " must be a boolean")
+    support = args.get("support")
+    if support is not None and support not in ("dedicated", "generic"):
+        return _tool_error("INVALID_ARGS", "support must be dedicated or generic")
+    try:
+        report = game_capabilities.load()
+    except (OSError, ValueError) as exc:
+        return _tool_error("CAPABILITY_CATALOG_UNAVAILABLE", str(exc))
+    families = sorted({e.get("family") for e in report.get("tools", [])})
+    if args.get("family") is not None and args["family"] not in families:
+        return _tool_error("INVALID_ARGS", "unknown family %r; choose one of %s" % (args["family"], ", ".join(families)))
+    live_info = None
+    if args.get("live") or args.get("unlocked") is not None:
+        response = _rpc("tool_availability", {})
+        if not response.get("ok"):
+            err = response.get("error") or {"code": "LIVE_UNAVAILABLE", "message": "bridge unavailable"}
+            return _tool_text({"ok": False, "error": err, "live": {"ok": False, "error": err}}, is_error=True)
+        raw = response.get("result") or {}
+        by_group = {g.get("group"): bool(g.get("available")) for g in raw.get("groups", []) if isinstance(g, dict)}
+        for entry in report.get("tools", []):
+            if entry.get("group") in by_group:
+                entry["live"] = {"available": by_group[entry["group"]]}
+            else:
+                entry["live"] = {"available": None, "reason": "not present in live mode catalog"}
+        live_info = {"ok": True, "available_count": raw.get("available_count"), "total": raw.get("total"),
+                     "rule": raw.get("rule"), "scope": "building group availability for active player, not a placement guarantee"}
+    result = game_capabilities.filter_catalog(report, query=args.get("query"), family=args.get("family"),
+        group=args.get("group"), definition=args.get("definition"), support=support, unlocked=args.get("unlocked"),
+        requested_dedicated=args.get("requested_dedicated"))
+    payload = {"ok": True, **result, "source_file": "knowledge/capabilities/game_tools.json"}
+    if live_info is not None:
+        payload["live"] = live_info
+    return _tool_text(payload)
+
+
+def _call_query_shape_recipe(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("query_shape_recipe", arguments)
+        action = args.get("action")
+        shape = args.get("shape")
+        if action == "analyze":
+            out = shape_recipes.analyze_shape(shape)
+        elif action == "rotate":
+            amount = args.get("amount", 1)
+            out = {"shape": shape_recipes.rotate_shape(shape, amount), "amount": amount}
+        elif action == "cut":
+            mode, side = args.get("mode", "full"), args.get("side", "right")
+            out = {"shape": shape_recipes.cut_shape(shape, mode, side), "mode": mode, "side": side}
+        elif action == "stack":
+            out = {"shape": shape_recipes.stack_shapes(shape, args.get("upper"))}
+        elif action == "paint":
+            out = {"shape": shape_recipes._paint_uniform(shape, args.get("color"))}
+        else:
+            return _tool_error("INVALID_ARGS", "action must be analyze, rotate, cut, stack or paint")
+        return _tool_text({"ok": True, "action": action, **out, "authority": shape_recipes.SOURCES})
+    except (ValueError, TypeError) as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+
+
+def _call_signal_device(tool_name: str, arguments: Optional[Dict[str, Any]], normalizer) -> Dict[str, Any]:
+    try:
+        args = _clean_args(tool_name, arguments)
+        for key in ("x", "y"):
+            if key not in args:
+                raise ValueError("%s is required" % key)
+        for key in ("x", "y", "z"):
+            if key in args and (not isinstance(args[key], int) or isinstance(args[key], bool)):
+                raise ValueError("%s must be an integer" % key)
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    params = {"x": args["x"], "y": args["y"], "z": args.get("z", 0)}
+    response = _rpc("signal_probe", params)
+    if not response.get("ok"):
+        err = response.get("error") or {"code": "INTERNAL", "message": "signal_probe failed"}
+        return _tool_text({"ok": False, "error": err}, is_error=True)
+    try:
+        return _tool_text(normalizer(response.get("result")))
+    except signal_devices.SignalDeviceError as exc:
+        return _tool_error(exc.code, exc.message)
+
+
+def _call_inspect_display(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    return _call_signal_device("inspect_display", arguments, signal_devices.normalize_display)
+
+
+def _call_inspect_controlled_signal_receiver(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    return _call_signal_device("inspect_controlled_signal_receiver", arguments, signal_devices.normalize_controlled)
+
+
+def _call_plan_shape_recipe(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("plan_shape_recipe", arguments)
+        resources = args.get("resources")
+        source = "caller"
+        if resources is None:
+            cache = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".workbuddy", "live_resources.json")
+            try:
+                with open(cache, "r", encoding="utf-8") as fh:
+                    cached = json.load(fh)
+                resources = sorted({p.get("shape") for p in cached.get("shape_patches", [])
+                                    if isinstance(p, dict) and isinstance(p.get("shape"), str)})
+                source = "cached live_resources.json shape_patches"
+            except (OSError, ValueError) as exc:
+                return _tool_error("INVALID_ARGS", "resources required (cached resource snapshot unavailable: %s)" % exc)
+        if not isinstance(resources, list) or not all(isinstance(x, str) for x in resources):
+            raise ValueError("resources must be a list of shape strings")
+        colors = args.get("colors", [])
+        if not isinstance(colors, list) or not all(isinstance(x, str) and len(x) == 1 for x in colors):
+            raise ValueError("colors must be a list of single color letters")
+        max_steps, max_states = args.get("max_steps", 8), args.get("max_states", 1500)
+        if not isinstance(max_steps, int) or isinstance(max_steps, bool) or not 1 <= max_steps <= 16:
+            raise ValueError("max_steps must be an integer in 1..16")
+        if not isinstance(max_states, int) or isinstance(max_states, bool) or not 1 <= max_states <= 10000:
+            raise ValueError("max_states must be an integer in 1..10000")
+        result = shape_recipes.plan_shape(args.get("target"), resources, colors, max_steps, max_states)
+        result["resource_source"] = source
+        result["resources_used"] = resources
+        result["authority"] = shape_recipes.SOURCES
+        return _tool_text(result, is_error=not result.get("ok"))
+    except (ValueError, TypeError) as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+
+
+def _call_plan_goal_recipes(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("plan_goal_recipes", arguments)
+        goals = args.get("goals")
+        source = "supplied goals snapshot"
+        if goals is None:
+            response = _rpc("get_goals", {})
+            if not response.get("ok"):
+                return _tool_text({"ok": False, "error": response.get("error") or {"code": "INTERNAL", "message": "get_goals failed"}}, is_error=True)
+            goals = response.get("result") or {}
+            source = "live bridge get_goals"
+        elif isinstance(goals, dict) and "result" in goals and isinstance(goals["result"], dict):
+            if goals.get("ok") is False:
+                return _tool_error("INVALID_ARGS", "supplied goals envelope is not ok")
+            goals = goals["result"]
+        if not isinstance(goals, dict):
+            raise ValueError("goals must be an object")
+        resources = args.get("resources")
+        if resources is None:
+            cache = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".workbuddy", "live_resources.json")
+            with open(cache, "r", encoding="utf-8") as fh:
+                cached = json.load(fh)
+            resources = sorted({p.get("shape") for p in cached.get("shape_patches", []) if isinstance(p, dict) and isinstance(p.get("shape"), str)})
+        if not isinstance(resources, list) or not all(isinstance(x, str) for x in resources):
+            raise ValueError("resources must be a list of shape strings")
+        colors = args.get("colors", [])
+        if not isinstance(colors, list) or not all(isinstance(x, str) and len(x) == 1 for x in colors):
+            raise ValueError("colors must be a list of single color letters")
+        max_targets = args.get("max_targets", 20)
+        if not isinstance(max_targets, int) or isinstance(max_targets, bool) or not 1 <= max_targets <= 100:
+            raise ValueError("max_targets must be an integer in 1..100")
+        max_steps, max_states = args.get("max_steps", 8), args.get("max_states", 1500)
+        if not isinstance(max_steps, int) or isinstance(max_steps, bool) or not 1 <= max_steps <= 16:
+            raise ValueError("max_steps must be an integer in 1..16")
+        if not isinstance(max_states, int) or isinstance(max_states, bool) or not 1 <= max_states <= 10000:
+            raise ValueError("max_states must be an integer in 1..10000")
+        targets = []
+        research = goals.get("research_level") or {}
+        for li, line in enumerate(research.get("lines") or []):
+            for ci, cost in enumerate(line.get("costs") or []):
+                if isinstance(cost, dict) and isinstance(cost.get("shape"), str):
+                    targets.append({"source": "research_line_%d_cost_%d" % (li, ci), **cost})
+        for gi, goal in enumerate(goals.get("player_level_goals") or []):
+            for ci, cost in enumerate(goal.get("next_costs") or []):
+                if isinstance(cost, dict) and isinstance(cost.get("shape"), str):
+                    targets.append({"source": "player_goal_%s_cost_%d" % (goal.get("id", gi), ci), **cost})
+        include_done = bool(args.get("include_done", False))
+        active = [t for t in targets if include_done or not t.get("done")]
+        results = []
+        for target in active[:max_targets]:
+            shape = target["shape"]
+            try:
+                analysis = shape_recipes.analyze_shape(shape)
+            except (ValueError, TypeError) as exc:
+                results.append({"shape": shape, "source": target["source"], "status": "unsupported", "reason": "invalid_or_unknown_shape_code", "detail": str(exc)})
+                continue
+            plan = shape_recipes.plan_shape(shape, resources, colors, max_steps, max_states)
+            if plan.get("ok"):
+                status = "planned"
+            elif (plan.get("error") or {}).get("code") == "UNSUPPORTED_COMPLEX_RECIPE":
+                status = "unsupported"
+            else:
+                status = "no_recipe_path"
+            results.append({"shape": shape, "source": target["source"], "amount": target.get("amount"), "stored": target.get("stored"),
+                            "status": status, "analysis": analysis, "plan": plan})
+        return _tool_text({"ok": True, "goal_source": source, "resource_source": "caller" if args.get("resources") is not None else "cached live_resources.json shape_patches",
+                           "targets_total": len(targets), "active_targets": len(active), "evaluated": len(results), "results": results,
+                           "note": "read-only abstraction; placements and complex routing are outside this planner"})
+    except (OSError, ValueError, TypeError) as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+
+
+def _route_candidates(source, sink, infos, source_port=None, sink_port=None, via=None):
+    """Typed ports + geometry + directed connector tracing for one short route."""
+    sp = machine_routes.machine_ports(source["definition"], source["x"], source["y"], source["z"], source["rotation"], infos)
+    tp = machine_routes.machine_ports(sink["definition"], sink["x"], sink["y"], sink["z"], sink["rotation"], infos)
+    out = machine_routes.choose_port(sp, "out", source_port)
+    incoming = machine_routes.choose_port(tp, "in", sink_port)
+    geoms = machine_routes.belt_geometry(source, sink, out, incoming, via)
+    result = []
+    for geom in geoms:
+        entities, sid, tid = machine_routes.make_entities(source, sink, None, geom["items"], out, incoming)
+        flow = machine_routes.trace_to_sink(entities, infos, sid, tid)
+        if not flow["ok"]:
+            continue
+        result.append({"source_ports": sp, "sink_ports": tp, "source_port": out, "sink_port": incoming,
+                       "geometry": geom, "entities": entities, "flow": flow,
+                       "source_id": sid, "sink_id": tid})
+    return result, sp, tp
+
+
+def _choose_route_preflight(candidates, check_enabled=True):
+    tried = []
+    chosen = None
+    for cand in candidates:
+        if not check_enabled:
+            entry = {"candidate": cand, "check": None, "warnings": [], "touched": []}
+            tried.append({"points": cand["geometry"]["points"], "conflict_count": 0, "orphan_count": 0})
+            return entry, tried
+        check, warnings, touched = _preflight_entities(cand["entities"])
+        conflicts = 0 if check is None else int(check.get("conflict_count", 0))
+        orphans = 0 if check is None else int(check.get("orphan_count", 0))
+        tried.append({"points": cand["geometry"]["points"], "conflict_count": conflicts, "orphan_count": orphans})
+        entry = {"candidate": cand, "check": check, "warnings": warnings, "touched": touched}
+        if chosen is None or (conflicts, orphans) < (0 if chosen["check"] is None else int(chosen["check"].get("conflict_count", 0)), 0 if chosen["check"] is None else int(chosen["check"].get("orphan_count", 0))):
+            chosen = entry
+        if conflicts == 0 and orphans == 0 and check is not None:
+            return entry, tried
+    return chosen, tried
+
+
+def _route_payload(route, check, warnings, tried, dry_run):
+    cand = route["candidate"]
+    geom, flow = cand["geometry"], cand["flow"]
+    audit = flow["audit"]
+    conflicts = 0 if check is None else int(check.get("conflict_count", 0))
+    orphans = 0 if check is None else int(check.get("orphan_count", 0))
+    payload = {
+        "ok": True, "dry_run": dry_run,
+        "source": cand["entities"][0], "sink": cand["entities"][-1],
+        "source_ports": cand["source_ports"], "sink_ports": cand["sink_ports"],
+        "source_port": cand["source_port"], "sink_port": cand["sink_port"],
+        "route": geom, "items": cand["entities"],
+        "flow_verified": flow["ok"], "directed_connections": flow["connections"],
+        "matched_connector_count": audit["connection_count"],
+        "valid": check is not None and conflicts == 0 and orphans == 0,
+        "preflight_checked": check is not None,
+        "conflict_count": conflicts, "conflicts": (check or {}).get("conflicts", []),
+        "orphan_count": orphans, "orphan_endpoints": (check or {}).get("orphan_endpoints", []),
+        "orphan_free": (check or {}).get("orphan_free"),
+        "candidates_tried": tried, "warnings": warnings,
+        "islands_checked": route["touched"],
+    }
+    return payload
+
+
+def _execute_route_payload(payload, dry_run, force, code_if_invalid="ROUTE_PREFLIGHT_FAILED"):
+    if dry_run:
+        return _tool_text(payload)
+    if payload.get("preflight_checked") is not True:
+        payload["ok"] = False
+        payload["error"] = {"code": "PREFLIGHT_REQUIRED", "message": "nothing placed: live collision/orphan preflight is required for placement"}
+        return _tool_text(payload, is_error=True)
+    if not payload["valid"]:
+        payload["ok"] = False
+        payload["error"] = {"code": code_if_invalid, "message": "nothing placed: conflicts=%d orphans=%d" % (payload["conflict_count"], payload["orphan_count"])}
+        return _tool_text(payload, is_error=True)
+    response = _rpc("place_buildings", {"items": payload["items"], "force": force})
+    if not response.get("ok"):
+        payload["ok"] = False
+        payload["error"] = response.get("error") or {"code": "INTERNAL", "message": "place_buildings failed"}
+        return _tool_text(payload, is_error=True)
+    result = response.get("result") or {}
+    payload.update({"succeeded": result.get("succeeded"), "failed": result.get("failed"), "results": result.get("results")})
+    failed = result.get("failed")
+    if isinstance(failed, int) and not isinstance(failed, bool) and failed > 0:
+        payload["ok"] = False
+        payload["error"] = {"code": "PLACEMENT_PARTIAL", "message": "%d planned building(s) were not placed; inspect results and live state before retrying" % failed}
+        return _tool_text(payload, is_error=True)
+    return _tool_text(payload)
+
+
+def _machine_connection_plan(source, sink, infos, source_port, sink_port, via, check_enabled, dry_run, force):
+    candidates, _, _ = _route_candidates(source, sink, infos, source_port, sink_port, via)
+    if not candidates:
+        return _json_error("FLOW_NOT_CONNECTED", "no geometrically and directionally valid typed connector route found")
+    chosen, tried = _choose_route_preflight(candidates, check_enabled)
+    if chosen is None:
+        return _json_error("ROUTE_PREFLIGHT_FAILED", "all route candidates failed preflight")
+    payload = _route_payload(chosen, chosen["check"], chosen["warnings"], tried, dry_run)
+    return _execute_route_payload(payload, dry_run, force)
+
+
+def _call_plan_machine_connection(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("plan_machine_connection", arguments)
+        source = machine_routes.machine_descriptor(args.get("source"), "source")
+        sink = machine_routes.machine_descriptor(args.get("sink"), "sink")
+        dry_run = bool(args.get("dry_run", True)); force = bool(args.get("force", True)); check_enabled = bool(args.get("check", True))
+        infos, iw = _collect_infos({source["definition"], sink["definition"]} | set(machine_routes.BELT_DEFINITIONS))
+        routed = _machine_connection_plan(source, sink, infos, args.get("source_port"), args.get("sink_port"), args.get("via"), check_enabled, dry_run, force)
+        if iw and not routed.get("isError"):
+            data = json.loads(routed["content"][0]["text"]); data["info_warnings"] = iw; routed = _tool_text(data)
+        return routed
+    except (ValueError, TypeError) as exc:
+        msg = str(exc)
+        code = "UNSUPPORTED_Z_LAYER" if msg.startswith("UNSUPPORTED_Z_LAYER") else ("UNKNOWN_PORT" if "port" in msg.lower() else "INVALID_ARGS")
+        return _tool_error(code, msg)
+
+
+def _call_plan_extractor_connection(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("plan_extractor_connection", arguments)
+        x, y, z = _int_arg(args, "x"), _int_arg(args, "y"), _int_arg(args, "z", 0)
+        if x is None or y is None: raise ValueError("x and y (extractor anchor) are required")
+        rotation = args.get("rotation", 0)
+        if isinstance(rotation, str) and rotation in world_view.DIR_NAMES: rotation = world_view.DIR_NAMES.index(rotation)
+        if not isinstance(rotation, int) or isinstance(rotation, bool) or rotation not in (0,1,2,3): raise ValueError("rotation must be 0..3 or E,S,W,N")
+        sink = machine_routes.machine_descriptor(args.get("sink"), "sink")
+        if sink["definition"] == machine_routes.EXTRACTOR: raise ValueError("sink must consume items, not another extractor")
+        rargs = {"x": x // 20, "y": y // 20, "radius_superchunks": 0, "limit": 1000}
+        response = _rpc("resources", rargs)
+        if not response.get("ok"):
+            return _tool_text({"ok": False, "error": response.get("error") or {"code": "RESOURCE_LOOKUP_FAILED", "message": "resources failed"}}, is_error=True)
+        resources = response.get("result") or {}
+        patch = machine_routes.extractor_patch(resources, x, y, z, args.get("resource"))
+        source = machine_routes.placement(machine_routes.EXTRACTOR, x, y, z, rotation)
+        infos, _ = _collect_infos({source["definition"], sink["definition"]} | set(machine_routes.BELT_DEFINITIONS))
+        out = _machine_connection_plan(source, sink, infos, None, args.get("sink_port"), args.get("via"), bool(args.get("check", True)), bool(args.get("dry_run", True)), bool(args.get("force", True)))
+        if not out.get("isError"):
+            data = json.loads(out["content"][0]["text"])
+            data["resource_check"] = patch
+            data["source"]["role"] = "extractor"
+            out = _tool_text(data)
+        return out
+    except (ValueError, TypeError) as exc:
+        msg = str(exc)
+        code = "NOT_ON_RESOURCE" if msg.startswith("NOT_ON_RESOURCE") else ("UNSUPPORTED_Z_LAYER" if msg.startswith("UNSUPPORTED_Z_LAYER") else ("UNKNOWN_PORT" if "port" in msg.lower() else "INVALID_ARGS"))
+        return _tool_error(code, msg)
+
+
+def _cutter_network_candidates(args, mode, cutter, infos):
+    routes = []
+    feed = args.get("feed_from")
+    if feed is not None:
+        if not isinstance(feed, dict): raise ValueError("feed_from must be an object {machine,port?,via?}")
+        src = machine_routes.machine_descriptor(feed.get("machine"), "feed_from.machine")
+        cands, _, _ = _route_candidates(src, cutter, infos, feed.get("port"), "input", feed.get("via"))
+        if not cands: raise ValueError("FLOW_NOT_CONNECTED: upstream feed has no valid directed route to cutter")
+        routes.append(("feed", cands))
+    for item in args.get("outputs") or []:
+        if not isinstance(item, dict): raise ValueError("each outputs entry must be {role,machine,port?,via?}")
+        role = item.get("role")
+        allowed = ("right",) if mode == "half" else ("left", "right")
+        if role not in allowed: raise ValueError("outputs.role must be one of %s for mode=%s" % (", ".join(allowed), mode))
+        if any(r == role for r, _ in routes): raise ValueError("duplicate connection for cutter output role %s" % role)
+        dst = machine_routes.machine_descriptor(item.get("machine"), "outputs.%s.machine" % role)
+        if dst["definition"] == machine_routes.EXTRACTOR: raise ValueError("cutters cannot route items into an extractor")
+        cands, _, _ = _route_candidates(cutter, dst, infos, role, item.get("port"), item.get("via"))
+        if not cands: raise ValueError("FLOW_NOT_CONNECTED: cutter %s output has no valid directed route" % role)
+        routes.append((role, cands))
+    # Cartesian combinations are bounded: at most two candidates per route and
+    # at most one feed + two outputs. No general maze search or exponential fanout.
+    combos = [[]]
+    for role, cands in routes:
+        combos = [prior + [(role, cand)] for prior in combos for cand in cands[:2]]
+    unique, index = [], {}
+    for combo in combos:
+        by_id = {"__cutter__": dict(cutter, id="__cutter__")}
+        for role, cand in combo:
+            for e in cand["entities"]:
+                item = dict(e); oid = e["id"]
+                if oid == "__route_source__":
+                    item["id"] = "__upstream__" if role == "feed" else "__cutter__"
+                elif oid == "__route_sink__":
+                    item["id"] = "__cutter__" if role == "feed" else "__output_" + role + "__"
+                elif oid.startswith("__route_belt_"):
+                    item["id"] = "__belt_" + role + "_" + oid[len("__route_belt_"):]
+                nid = item["id"]
+                # The shared cutter endpoint must agree on definition and pose.
+                if nid in by_id and by_id[nid] != item: continue
+                by_id[nid] = item
+        entities = list(by_id.values())
+        key = json.dumps(entities, sort_keys=True)
+        if key not in index:
+            index[key] = len(unique); unique.append({"entities": entities, "routes": {role: cand for role, cand in combo}})
+    return unique
+
+
+def _call_plan_cutter(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("plan_cutter", arguments)
+        mode = args.get("mode", "full")
+        rotation = args.get("rotation", 0)
+        plan = machine_routes.cutter_plan(mode, rotation, args.get("input_shape"))
+        x, y, z = _int_arg(args, "x", 0), _int_arg(args, "y", 0), _int_arg(args, "z", 0)
+        cutter = machine_routes.placement(plan["definition"], x, y, z, rotation, "__cutter__")
+        descriptors = []
+        if isinstance(args.get("feed_from"), dict): descriptors.append(args["feed_from"].get("machine"))
+        if isinstance(args.get("outputs"), list):
+            descriptors.extend(o.get("machine") for o in args["outputs"] if isinstance(o, dict))
+        infos, _ = _collect_infos({cutter["definition"]} | set(machine_routes.BELT_DEFINITIONS) | {d["definition"] for d in descriptors if isinstance(d, dict) and isinstance(d.get("definition"), str)})
+        plan["machine"] = dict(cutter, id=None)
+        plan["ports"] = machine_routes.machine_ports(cutter["definition"], x, y, z, rotation, infos)
+        plan["anchor_note"] = "x,y is the machine origin tile; local footprint/ports are rotated by rotation"
+        dry_run = bool(args.get("dry_run", True))
+        if args.get("feed_from") is None and not args.get("outputs"):
+            plan["ok"] = True; plan["dry_run"] = dry_run; plan["items"] = [cutter]
+            if dry_run: return _tool_text(plan)
+            # Machine-only placement is still preflighted; network placement is preferred.
+            check, warnings, touched = _preflight_entities([cutter])
+            plan.update({"ok": True, "dry_run": False, "items": [cutter], "flow_verified": False,
+                         "preflight_checked": check is not None, "valid": check is not None and check["conflict_count"] == 0,
+                         "conflict_count": 0 if check is None else check["conflict_count"], "conflicts": (check or {}).get("conflicts", []),
+                         "orphan_count": 0 if check is None else check.get("orphan_count", 0), "orphan_endpoints": (check or {}).get("orphan_endpoints", []), "warnings": warnings})
+            payload = plan
+            return _execute_route_payload(payload, False, bool(args.get("force", True)))
+        combos = _cutter_network_candidates(args, mode, cutter, infos)
+        if not combos: return _json_error("FLOW_NOT_CONNECTED", "no directionally valid cutter network")
+        check_enabled = bool(args.get("check", True))
+        tried, chosen = [], None
+        for combo in combos[:8]:
+            if check_enabled:
+                check, warnings, touched = _preflight_entities(combo["entities"])
+            else:
+                check, warnings, touched = None, [], []
+            c = 999999 if check is None else int(check.get("conflict_count", 0)); o = 999999 if check is None else int(check.get("orphan_count", 0))
+            tried.append({"conflict_count": c, "orphan_count": o})
+            candidate = {"combo": combo, "check": check, "warnings": warnings, "touched": touched}
+            if chosen is None or (c, o) < chosen["rank"]: chosen = dict(candidate, rank=(c, o))
+            if c == 0 and o == 0 and check is not None: break
+        check = chosen["check"]
+        plan.update({"ok": True, "dry_run": dry_run, "items": chosen["combo"]["entities"], "routes": chosen["combo"]["routes"], "candidates_tried": tried,
+                     "flow_verified": all(c["flow"].get("ok") for c in chosen["combo"]["routes"].values()),
+                     "preflight_checked": check is not None,
+                     "valid": check is not None and chosen["rank"] == (0, 0), "conflict_count": 0 if check is None else check["conflict_count"], "conflicts": (check or {}).get("conflicts", []),
+                     "orphan_count": 0 if check is None else check["orphan_count"], "orphan_endpoints": (check or {}).get("orphan_endpoints", []), "warnings": chosen["warnings"], "islands_checked": chosen["touched"]})
+        return _execute_route_payload(plan, dry_run, bool(args.get("force", True)))
+    except (ValueError, TypeError) as exc:
+        msg = str(exc); code = "UNSUPPORTED_Z_LAYER" if msg.startswith("UNSUPPORTED_Z_LAYER") else ("UNKNOWN_PORT" if "port" in msg.lower() else ("FLOW_NOT_CONNECTED" if msg.startswith("FLOW_NOT_CONNECTED") or msg.startswith("ROUTE_DIRECTION_MISMATCH") else "INVALID_ARGS"))
+        return _tool_error(code, msg)
+
+
 TEXT_TOOLS = (
     "render_map",
     "check_connections",
@@ -2134,6 +2994,17 @@ TEXT_TOOLS = (
     "plan_split",
     "measure_throughput",
     "plan_parallel_line",
+    "plan_overpass",
+    "audit_game_tools",
+    "find_game_tools",
+    "query_shape_recipe",
+    "plan_shape_recipe",
+    "plan_goal_recipes",
+    "plan_machine_connection",
+    "plan_extractor_connection",
+    "plan_cutter",
+    "inspect_display",
+    "inspect_controlled_signal_receiver",
 )
 
 
@@ -2164,6 +3035,28 @@ def _call_text_tool(name: str, arguments: Optional[Dict[str, Any]]) -> Dict[str,
         return _call_measure_throughput(arguments)
     if name == "plan_parallel_line":
         return _call_plan_parallel_line(arguments)
+    if name == "plan_overpass":
+        return _call_plan_overpass(arguments)
+    if name == "audit_game_tools":
+        return _call_audit_game_tools(arguments)
+    if name == "find_game_tools":
+        return _call_find_game_tools(arguments)
+    if name == "query_shape_recipe":
+        return _call_query_shape_recipe(arguments)
+    if name == "plan_shape_recipe":
+        return _call_plan_shape_recipe(arguments)
+    if name == "plan_goal_recipes":
+        return _call_plan_goal_recipes(arguments)
+    if name == "plan_machine_connection":
+        return _call_plan_machine_connection(arguments)
+    if name == "plan_extractor_connection":
+        return _call_plan_extractor_connection(arguments)
+    if name == "plan_cutter":
+        return _call_plan_cutter(arguments)
+    if name == "inspect_display":
+        return _call_inspect_display(arguments)
+    if name == "inspect_controlled_signal_receiver":
+        return _call_inspect_controlled_signal_receiver(arguments)
     return _tool_error("UNKNOWN_TOOL", "unknown tool '%s'" % name)
 
 def _clean_args(tool_name: str, arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -2290,7 +3183,8 @@ def handle_message(message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             {
                 "protocolVersion": protocol,
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+                "serverInfo": {"name": SERVER_NAME, "version": RELEASE_VERSION,
+                               "implementationVersion": SERVER_VERSION},
                 "instructions": (
                     "Tools drive a running Shapez 2 game session through the local Shapez2AIBridge mod. "
                     "Work from TEXT, not screenshots: the text tools give the same map, wiring and flow facts a screenshot would, "

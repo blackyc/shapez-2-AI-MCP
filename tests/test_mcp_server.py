@@ -12,12 +12,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import mcp_server  # noqa: E402
+from tools import audit_game_tools  # noqa: E402
 
 
 class _BridgeState:
     def __init__(self):
         self.calls = []
         self.overrides = {}
+        self.infos = {}
         self.health = {"ok": True, "mod": "Shapez2AIBridge", "version": "1.0.0", "pump_attached": True}
 
 
@@ -47,6 +49,11 @@ class _Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
         STATE.calls.append({"path": self.path, "body": body})
         action = body.get("action")
+        if action == "building_info":
+            definition = (body.get("params") or {}).get("definition")
+            if definition in STATE.infos:
+                self._send({"ok": True, "result": STATE.infos[definition]})
+                return
         if action in STATE.overrides:
             self._send(STATE.overrides[action])
         elif action == "ping":
@@ -71,6 +78,7 @@ class McpServerTests(unittest.TestCase):
     def setUp(self):
         STATE.calls.clear()
         STATE.overrides.clear()
+        STATE.infos.clear()
         STATE.health = {"ok": True, "mod": "Shapez2AIBridge", "version": "1.0.0", "pump_attached": True}
         self._old_url = mcp_server.BRIDGE_URL
         mcp_server.BRIDGE_URL = f"http://127.0.0.1:{self.port}"
@@ -93,6 +101,8 @@ class McpServerTests(unittest.TestCase):
         self.assertEqual(resp["result"]["protocolVersion"], "2025-03-26")
         self.assertIn("tools", resp["result"]["capabilities"])
         self.assertEqual(resp["result"]["serverInfo"]["name"], "shapez2-ai")
+        self.assertEqual(resp["result"]["serverInfo"]["version"], mcp_server.RELEASE_VERSION)
+        self.assertEqual(resp["result"]["serverInfo"]["implementationVersion"], mcp_server.SERVER_VERSION)
 
     def test_notification_has_no_response(self):
         self.assertIsNone(mcp_server.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"}))
@@ -144,7 +154,18 @@ class McpServerTests(unittest.TestCase):
             "plan_merge",
             "plan_split",
             "plan_parallel_line",
+            "plan_overpass",
             "measure_throughput",
+            "audit_game_tools",
+            "find_game_tools",
+            "query_shape_recipe",
+            "plan_shape_recipe",
+            "plan_goal_recipes",
+            "plan_machine_connection",
+            "plan_extractor_connection",
+            "plan_cutter",
+            "inspect_display",
+            "inspect_controlled_signal_receiver",
         }
         self.assertEqual(set(tools), expected)
         for tool in tools.values():
@@ -426,18 +447,22 @@ class McpServerTests(unittest.TestCase):
         ],
     }
 
-    def _set_world(self, buildings, terrain_rows=("######",) * 4, islands=None, x0=0, y0=0):
+    def _set_world(self, buildings, terrain_rows=("######",) * 4, islands=None, x0=0, y0=0, layer_rows=None, infos=None):
         width = len(terrain_rows[0])
         height = len(terrain_rows)
         if islands is None:
             islands = [{"id": "isl1", "bounds": {
                 "min_tile_x": x0, "min_tile_y": y0,
                 "max_tile_x": x0 + width - 1, "max_tile_y": y0 + height - 1}}]
+        layers = [{"layer": 0, "x0": x0, "y0": y0, "width": width, "height": height, "rows": list(terrain_rows)}]
+        for layer, rows in sorted((layer_rows or {}).items()):
+            layers.append({"layer": layer, "x0": x0, "y0": y0, "width": len(rows[0]), "height": len(rows), "rows": list(rows)})
         STATE.overrides["state"] = {"ok": True, "result": {
             "in_game": True, "game_version": "1.3.0", "islands": islands, "buildings": buildings}}
-        STATE.overrides["island_tiles"] = {"ok": True, "result": {"layers": [{
-            "layer": 0, "x0": x0, "y0": y0, "width": width, "height": height, "rows": list(terrain_rows)}]}}
+        STATE.overrides["island_tiles"] = {"ok": True, "result": {"layers": layers}}
         STATE.overrides["building_info"] = {"ok": True, "result": self.BELT_INFO}
+        if infos:
+            STATE.infos.update(infos)
 
     @staticmethod
     def _payload(result):
@@ -510,6 +535,101 @@ class McpServerTests(unittest.TestCase):
         self.assertEqual(payload["unmatched_count"], 1)
         self.assertEqual(payload["unmatched"][0]["id"], "b1")
         self.assertIn("b2", payload["nodes"])
+
+    def test_check_connections_reports_orphan_heads_and_tails(self):
+        buildings = [
+            {"id": "b1", "definition": "BeltDefaultVariant", "x": 0, "y": 0, "z": 0, "rotation": 0},
+            {"id": "b2", "definition": "BeltDefaultVariant", "x": 1, "y": 0, "z": 0, "rotation": 0},
+            {"id": "b3", "definition": "BeltDefaultVariant", "x": 5, "y": 0, "z": 0, "rotation": 0},
+        ]
+        self._set_world(buildings)
+        payload = self._payload(mcp_server.call_tool("check_connections", {"x0": 0, "y0": 0, "x1": 1, "y1": 0}))
+        self.assertEqual(payload["orphan_count"], 2)
+        self.assertEqual(payload["orphan_roles"], {"head": 1, "tail": 1, "junction": 0})
+        self.assertFalse(payload["orphan_free"])
+        self.assertEqual([(e["id"], e["role"], e["reason"]) for e in payload["orphan_endpoints"]],
+                         [("b1", "head", "empty_tile"), ("b2", "tail", "empty_tile")])
+        whole = self._payload(mcp_server.call_tool("check_connections", {"x0": 0, "y0": 0, "x1": 5, "y1": 0}))
+        self.assertEqual(whole["orphan_count"], 4)
+        self.assertEqual(whole["orphan_building_count"], 3)
+        pipe = mcp_server.world_view.analyze_orphans(
+            [{"id": "p1", "definition": "PipeForwardInternalVariant", "x": 0, "y": 0, "z": 0, "rotation": 0}], self._OVERPASS_INFOS)
+        self.assertEqual(pipe["orphan_count"], 2)
+        self.assertEqual(pipe["orphan_roles"], {"head": 0, "tail": 0, "junction": 2})
+        self.assertEqual(pipe["orphan_endpoints"][0]["role"], "junction")
+
+    def test_build_path_reports_and_blocks_orphaned_route(self):
+        self._set_world([], terrain_rows=("####",) * 4, infos=self._CASCADE_INFOS)
+        STATE.overrides["place_buildings"] = {"ok": True, "result": {"succeeded": 2, "failed": 0, "results": []}}
+        plan = self._payload(mcp_server.call_tool("build_path", {"points": [{"x": 0, "y": 0}, {"x": 1, "y": 0}]}))
+        self.assertEqual(plan["orphan_count"], 2)
+        self.assertEqual(plan["orphan_roles"], {"head": 1, "tail": 1, "junction": 0})
+        refused = mcp_server.call_tool("build_path", {"points": [{"x": 0, "y": 0}, {"x": 1, "y": 0}], "dry_run": False})
+        self.assertTrue(refused["isError"])
+        self.assertEqual(self._payload(refused)["error"]["code"], "ORPHANED_ROUTE")
+        self.assertEqual([c for c in STATE.calls if c["body"]["action"] == "place_buildings"], [])
+        allowed = mcp_server.call_tool("build_path", {"points": [{"x": 0, "y": 0}, {"x": 1, "y": 0}], "dry_run": False, "allow_open_ends": True})
+        self.assertFalse(allowed["isError"])
+        self.assertEqual(self._payload(allowed)["succeeded"], 2)
+
+    def test_build_path_connected_between_machines_has_no_orphan(self):
+        existing = [
+            {"id": "feeder", "definition": "BeltDefaultForwardInternalVariant", "x": -1, "y": 0, "z": 0, "rotation": 0},
+            {"id": "sink", "definition": "BeltDefaultForwardInternalVariant", "x": 2, "y": 0, "z": 0, "rotation": 0},
+        ]
+        self._set_world(existing, terrain_rows=("####", "####"), infos=self._CASCADE_INFOS)
+        STATE.overrides["place_buildings"] = {"ok": True, "result": {"succeeded": 2, "failed": 0, "results": []}}
+        result = mcp_server.call_tool("build_path", {"points": [{"x": 0, "y": 0}, {"x": 1, "y": 0}], "dry_run": False})
+        self.assertFalse(result["isError"], result)
+        payload = self._payload(result)
+        self.assertEqual(payload["orphan_count"], 0)
+        self.assertTrue(payload["orphan_free"])
+        self.assertEqual(payload["succeeded"], 2)
+
+    def test_build_path_refuses_to_block_another_buildings_exit(self):
+        existing = [{"id": "m1", "definition": "BeltDefaultForwardInternalVariant", "x": 0, "y": 1, "z": 0, "rotation": 0}]
+        self._set_world(existing, terrain_rows=("####",) * 4, infos=self._CASCADE_INFOS)
+        STATE.overrides["place_buildings"] = {"ok": True, "result": {"succeeded": 3, "failed": 0, "results": []}}
+        args = {"points": [{"x": 1, "y": 0}, {"x": 1, "y": 2}]}
+        plan = self._payload(mcp_server.call_tool("build_path", args))
+        self.assertEqual(plan["exit_conflict_count"], 1)
+        self.assertEqual(plan["exit_conflicts"][0]["reason"], "blocks_exit")
+        self.assertEqual(plan["exit_conflicts"][0]["at"], [1, 1, 0])
+        self.assertEqual(plan["exit_conflicts"][0]["blocked_source"]["id"], "m1")
+        refused = mcp_server.call_tool("build_path", dict(args, dry_run=False))
+        self.assertTrue(refused["isError"])
+        self.assertEqual(self._payload(refused)["error"]["code"], "EXIT_BLOCKED")
+        self.assertEqual([c for c in STATE.calls if c["body"]["action"] == "place_buildings"], [])
+        still_refused = mcp_server.call_tool("build_path", dict(args, dry_run=False, allow_open_ends=True))
+        self.assertEqual(self._payload(still_refused)["error"]["code"], "EXIT_BLOCKED")
+
+    def test_plan_bus_auto_shift_avoids_other_buildings_exit(self):
+        rows = [list("######") for _ in range(4)]
+        rows[0][2] = "B"
+        existing = [{"id": "m1", "definition": "BeltDefaultForwardInternalVariant", "x": 2, "y": 0, "z": 0, "rotation": 1}]
+        self._set_world(existing, terrain_rows=tuple("".join(r) for r in rows), infos=self._CASCADE_INFOS)
+        res = self._payload(mcp_server.call_tool("plan_bus", {"lanes": 1, "points": [{"x": 1, "y": 1}, {"x": 4, "y": 1}], "search": 2}))
+        self.assertTrue(res["valid"], res)
+        self.assertEqual(res["shift_used"], -1)
+        self.assertEqual(res["conflict_count"], 0)
+        self.assertGreaterEqual(res["candidates_tried"][0]["conflict_count"], 1)
+        rerouted = res["items"]
+        self.assertNotIn((2, 1, 0), [(b["x"], b["y"], b.get("z", 0)) for b in rerouted])
+        layout = mcp_server.world_view._index_world(existing + rerouted, self._CASCADE_INFOS)
+        pairs = mcp_server.world_view._match_connectors(layout["connectors"], layout["by_pos"])
+        source_out = next(c for c in layout["connectors"] if c["building"] == "m1" and c["flow"] == "out")
+        self.assertNotIn(mcp_server.world_view._connector_key(source_out), pairs)
+        self.assertEqual(mcp_server.world_view.exit_block_conflicts(existing, rerouted, self._CASCADE_INFOS)["conflict_count"], 0)
+        self.assertTrue(any(c.get("reason") == "blocks_exit" for c in mcp_server._preflight_entities(mcp_server.plan_bus("belt", 1, [{"x": 1, "y": 1}, {"x": 4, "y": 1}], shift=0)["items"])[0]["conflicts"]))
+
+    def test_plan_parallel_line_reports_open_entry_and_exit_as_or_orphans(self):
+        self._set_world([], terrain_rows=("########",) * 8, infos=self._CASCADE_INFOS)
+        payload = self._payload(mcp_server.call_tool("plan_parallel_line", {"lanes": 2, "x": 1, "y": 1, "bus_length": 2, "direction": "E"}))
+        self.assertTrue(payload["valid"], payload)
+        self.assertEqual(payload["conflict_count"], 0)
+        self.assertEqual(payload["orphan_count"], 2)
+        self.assertEqual(payload["orphan_roles"], {"head": 1, "tail": 1, "junction": 0})
+        self.assertEqual({e["role"] for e in payload["orphan_endpoints"]}, {"head", "tail"})
 
     def test_trace_flow_walks_belt_chain(self):
         buildings = [
@@ -779,6 +899,130 @@ class McpServerTests(unittest.TestCase):
         self.assertEqual(res["candidates_tried"][0], {"shift": 0, "conflict_count": 5})
         self.assertEqual(res["candidates_tried"][-1], {"shift": 1, "conflict_count": 0})
 
+    # ---- layered z-overpass planner ----------------------------------------
+
+    _OVERPASS_INFOS = {
+        "BeltDefaultForwardInternalVariant": {"tiles": [{"x": 0, "y": 0, "z": 0}], "connectors": [
+            {"x": 0, "y": 0, "z": 0, "direction": "West", "kind": "item_in"},
+            {"x": 0, "y": 0, "z": 0, "direction": "East", "kind": "item_out"}]},
+        "Lift1UpForwardInternalVariant": {"tiles": [{"x": 0, "y": 0, "z": 0}, {"x": 0, "y": 0, "z": 1}], "connectors": [
+            {"x": 0, "y": 0, "z": 0, "direction": "West", "kind": "item_in"},
+            {"x": 0, "y": 0, "z": 1, "direction": "East", "kind": "item_out"}]},
+        "Lift1DownForwardInternalVariant": {"tiles": [{"x": 0, "y": 0, "z": -1}, {"x": 0, "y": 0, "z": 0}], "connectors": [
+            {"x": 0, "y": 0, "z": 0, "direction": "West", "kind": "item_in"},
+            {"x": 0, "y": 0, "z": -1, "direction": "East", "kind": "item_out"}]},
+        "PipeForwardInternalVariant": {"tiles": [{"x": 0, "y": 0, "z": 0}], "connectors": [
+            {"x": 0, "y": 0, "z": 0, "direction": "West", "kind": "fluid_junction"},
+            {"x": 0, "y": 0, "z": 0, "direction": "East", "kind": "fluid_junction"}]},
+        "PipeUpForwardInternalVariant": {"tiles": [{"x": 0, "y": 0, "z": 0}, {"x": 0, "y": 0, "z": 1}], "connectors": [
+            {"x": 0, "y": 0, "z": 0, "direction": "West", "kind": "fluid_junction"},
+            {"x": 0, "y": 0, "z": 1, "direction": "East", "kind": "fluid_junction"}]},
+    }
+
+    def test_plan_overpass_belt_layout_and_ports(self):
+        plan = mcp_server.plan_overpass("belt", 2, 5, 3, "E", span=2, z=0, spacing=2, side="left")
+        self.assertEqual(plan["top_z"], 1)
+        self.assertEqual(len(plan["items"]), 8)
+        self.assertEqual(plan["bounds"], {"min_x": 4, "min_y": 1, "max_x": 7, "max_y": 3})
+        self.assertEqual(plan["entry"], {"x": 3, "y": 3, "z": 0, "direction": "E"})
+        self.assertEqual(plan["exit"], {"x": 8, "y": 3, "z": 0, "direction": "E"})
+        self.assertEqual([p["anchor"] for p in plan["lane_ports"]], [{"x": 5, "y": 3, "z": 0}, {"x": 5, "y": 1, "z": 0}])
+        self.assertEqual(plan["lane_ports"][1]["entry"], {"x": 3, "y": 1, "z": 0, "direction": "E"})
+        self.assertEqual(plan["lane_ports"][1]["exit"], {"x": 8, "y": 1, "z": 0, "direction": "E"})
+        by = {(i["x"], i["y"], i["z"]): (i["definition"], i["rotation"]) for i in plan["items"]}
+        self.assertEqual(by[(4, 3, 0)], ("Lift1UpForwardInternalVariant", 0))
+        self.assertEqual(by[(5, 3, 1)], ("BeltDefaultForwardInternalVariant", 0))
+        self.assertEqual(by[(6, 3, 1)], ("BeltDefaultForwardInternalVariant", 0))
+        self.assertEqual(by[(7, 3, 1)], ("Lift1DownForwardInternalVariant", 0))
+        self.assertEqual(by[(4, 1, 0)], ("Lift1UpForwardInternalVariant", 0))
+        self.assertEqual(by[(7, 1, 1)], ("Lift1DownForwardInternalVariant", 0))
+        # the deck tiles on base z (5,y,0)/(6,y,0) are deliberately not occupied by generated items
+        self.assertFalse(any(z == 0 and 5 <= x <= 6 for (x, y, z) in by))
+
+    def test_plan_overpass_pipe_down_lift_uses_base_layer_and_half_turn(self):
+        plan = mcp_server.plan_overpass("pipe", 1, 4, 2, "S", span=2, z=0)
+        self.assertEqual([(i["x"], i["y"], i["z"], i["definition"], i["rotation"]) for i in plan["items"]], [
+            (4, 1, 0, "PipeUpForwardInternalVariant", 1),
+            (4, 2, 1, "PipeForwardInternalVariant", 1),
+            (4, 3, 1, "PipeForwardInternalVariant", 1),
+            (4, 4, 0, "PipeUpForwardInternalVariant", 3),
+        ])
+        self.assertEqual(plan["entry"], {"x": 4, "y": 0, "z": 0, "direction": "S"})
+        self.assertEqual(plan["exit"], {"x": 4, "y": 5, "z": 0, "direction": "S"})
+        self.assertEqual(plan["top_z"], 1)
+
+    def test_plan_overpass_fully_connected_all_directions_and_kinds(self):
+        for kind in ("belt", "pipe"):
+            for direction in ("E", "S", "W", "N"):
+                plan = mcp_server.plan_overpass(kind, 3, 0, 0, direction, span=2, z=0, spacing=1, side="left")
+                entities = [dict(it, id=str(i)) for i, it in enumerate(plan["items"])]
+                audit = mcp_server.world_view.analyze_connections(entities, self._OVERPASS_INFOS)
+                bad = [u for u in audit["unmatched"] if u["reason"] != "empty_tile"]
+                self.assertEqual(bad, [], (kind, direction, audit["unmatched"]))
+                self.assertEqual(audit["unmatched_count"], 6, (kind, direction))  # 2 open ports per lane
+
+    def test_plan_overpass_tool_preflights_both_layers_and_allows_base_obstacle_under_deck(self):
+        rows = tuple("#" * 12 for _ in range(8))
+        # a north-south belt line on the ground crosses all three lanes exactly under the z+1 deck
+        obstacles = [{"id": "cross%d" % y, "definition": "BeltDefaultForwardInternalVariant", "x": 3, "y": y, "z": 0, "rotation": 1}
+                     for y in (0, 1, 2)]
+        ground = [list(row) for row in rows]
+        for y in (0, 1, 2):
+            ground[y][3] = "B"  # island_tiles reports existing buildings as occupied
+        self._set_world(obstacles, terrain_rows=tuple("".join(row) for row in ground), x0=0, y0=0, layer_rows={1: rows}, infos=self._OVERPASS_INFOS)
+        result = mcp_server.call_tool("plan_overpass", {"kind": "belt", "lanes": 3, "span": 1, "x": 3, "y": 2, "direction": "E", "dry_run": False})
+        payload = self._payload(result)
+        self.assertFalse(result["isError"], payload)
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["valid"])
+        self.assertEqual(payload["conflict_count"], 0)
+        self.assertEqual(payload["top_z"], 1)
+        self.assertEqual(payload["item_count"], 9)
+        self.assertEqual(payload["entry"], {"x": 1, "y": 2, "z": 0, "direction": "E"})
+        self.assertEqual(payload["exit"], {"x": 5, "y": 2, "z": 0, "direction": "E"})
+        self.assertEqual(len(payload["lane_ports"]), 3)
+        tile_calls = [c["body"]["params"] for c in STATE.calls if c["body"]["action"] == "island_tiles"]
+        self.assertEqual(tile_calls[-1], {"island_id": "isl1", "layers": [0, 1]})
+        placed = [c["body"]["params"] for c in STATE.calls if c["body"]["action"] == "place_buildings"]
+        self.assertEqual(len(placed), 1)
+        self.assertEqual(len(placed[0]["items"]), 9)
+        self.assertEqual(sorted((i["x"], i["y"], i["z"], i["rotation"]) for i in placed[0]["items"] if i["definition"].startswith("BeltDefault")),
+                         [(3, 0, 1, 0), (3, 1, 1, 0), (3, 2, 1, 0)])
+        self.assertEqual(sorted((i["x"], i["y"], i["z"], i["rotation"]) for i in placed[0]["items"] if i["definition"].startswith("Lift1")),
+                         [(2, 0, 0, 0), (2, 1, 0, 0), (2, 2, 0, 0), (4, 0, 1, 0), (4, 1, 1, 0), (4, 2, 1, 0)])
+
+    def test_plan_overpass_preflight_rejects_top_layer_obstacle_without_placing(self):
+        rows = tuple("######" for _ in range(5))
+        blocker = [{"id": "b1", "definition": "BeltDefaultForwardInternalVariant", "x": 3, "y": 2, "z": 1, "rotation": 0}]
+        top = [list(row) for row in rows]
+        top[2][3] = "B"
+        self._set_world(blocker, terrain_rows=rows, x0=0, y0=0, layer_rows={1: tuple("".join(row) for row in top)}, infos=self._OVERPASS_INFOS)
+        result = mcp_server.call_tool("plan_overpass", {"x": 3, "y": 2, "span": 1, "dry_run": False})
+        self.assertTrue(result["isError"])
+        payload = self._payload(result)
+        self.assertEqual(payload["error"]["code"], "CONFLICT")
+        self.assertFalse(payload["valid"])
+        self.assertGreaterEqual(payload["conflict_count"], 1)
+        self.assertEqual([c for c in STATE.calls if c["body"]["action"] == "place_buildings"], [])
+
+    def test_plan_overpass_tool_defaults_and_validation(self):
+        result = mcp_server.call_tool("plan_overpass", {"x": 0, "y": 0, "check": False})
+        payload = self._payload(result)
+        self.assertFalse(result["isError"], payload)
+        self.assertEqual((payload["kind"], payload["lanes"], payload["span"], payload["top_z"], payload["item_count"]), ("belt", 1, 1, 1, 3))
+        self.assertTrue(payload["dry_run"])
+        self.assertEqual([c for c in STATE.calls if c["body"]["action"] in ("state", "place_buildings", "island_tiles")], [])
+        bad_inputs = [
+            {}, {"x": 0, "y": 0, "kind": "train"}, {"x": 0, "y": 0, "lanes": 17}, {"x": 0, "y": 0, "lanes": 0},
+            {"x": 0, "y": 0, "span": 0}, {"x": 0, "y": 0, "span": 65}, {"x": 0, "y": 0, "spacing": 0},
+            {"x": 0, "y": 0, "direction": "Up"}, {"x": 0, "y": 0, "side": "middle"}, {"x": 0, "y": 0, "z": -1},
+            {"x": 0, "y": 0, "bogus": 1}, {"x": 0, "y": 0, "lanes": True},
+        ]
+        for args in bad_inputs:
+            res = mcp_server.call_tool("plan_overpass", args)
+            self.assertTrue(res["isError"], args)
+            self.assertEqual(self._payload(res)["error"]["code"], "INVALID_ARGS", args)
+
     def test_measure_throughput_modes_and_validation(self):
         STATE.overrides["get_goals"] = {"ok": True, "result": {"hub_stored": [{"shape": "CrCr----", "amount": 10}]}}
         p = self._payload(mcp_server.call_tool("measure_throughput", {"seconds": 0.01}))
@@ -798,5 +1042,489 @@ class McpServerTests(unittest.TestCase):
         self.assertEqual(self._payload(half)["error"]["code"], "INVALID_ARGS")
 
 
+    def test_audit_game_tools_reads_snapshot_without_bridge(self):
+        result = mcp_server.call_tool("audit_game_tools", {})
+        self.assertFalse(result["isError"], result)
+        payload = self._payload(result)
+        self.assertEqual(payload["server_version"], mcp_server.SERVER_VERSION)
+        self.assertEqual(payload["release_version"], mcp_server.RELEASE_VERSION)
+        self.assertEqual(payload["summary"]["whitebox_tool_simulations"], 77)
+        self.assertEqual(payload["summary"]["runtime_definitions"], 131)
+        self.assertEqual(payload["summary"]["mcp_tools"], len(mcp_server.TOOLS))
+        self.assertEqual(payload["summary"]["families"], 8)
+        self.assertEqual(payload["summary"]["unclassified_runtime"], 0)
+        self.assertIn("build_path", payload["coverage"]["belts_transport"]["mcp_tools"])
+        self.assertEqual(payload["coverage"]["belts_transport"]["coverage_level"], "dedicated_geometry_planners+generic")
+        self.assertEqual(payload["coverage"]["signals_logic"]["coverage_level"], "dedicated_recipe_route_or_readback+generic")
+        self.assertNotIn("signals_logic", payload["gaps"]["generic_only_families"])
+        self.assertIn("sandbox_sources", payload["gaps"]["generic_only_families"])
+        self.assertTrue(any("只读" in note for note in payload["coverage"]["signals_logic"]["gaps"]))
+        self.assertEqual(len(payload["gaps"]["configurable_definitions_without_typed_config_tool"]), 10)
+        self.assertEqual(STATE.calls, [])
+        filtered = self._payload(mcp_server.call_tool("audit_game_tools", {"family": "belts_transport", "include_types": True, "include_definitions": True}))
+        self.assertEqual(list(filtered["coverage"]), ["belts_transport"])
+        self.assertEqual(len(filtered["tool_simulations"]), 24)
+        self.assertTrue(all(t["family"] == "belts_transport" for t in filtered["tool_simulations"]))
+        self.assertIn("BeltReaderDefaultInternalVariant", filtered["coverage"]["belts_transport"]["runtime_definitions"])
+        bad = mcp_server.call_tool("audit_game_tools", {"family": "not_a_family"})
+        self.assertTrue(bad["isError"])
+        self.assertEqual(self._payload(bad)["error"]["code"], "INVALID_ARGS")
+        missing = mcp_server.call_tool("audit_game_tools", {"refresh": True, "source_root": os.path.join(self._tmp_designs, "absent")})
+        self.assertEqual(self._payload(missing)["error"]["code"], "WHITEBOX_UNAVAILABLE")
+
+    def test_audit_game_tools_scans_whitebox_and_reports_generic_only_gaps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "Scripts", "Game.Content")
+            os.makedirs(src)
+            with open(os.path.join(src, "FixtureTools.cs"), "w", encoding="utf-8") as fh:
+                fh.write("class PainterSimulation : Simulation<PainterState> { }\nclass LogicGateAndSimulation : Simulation<State> { }\nclass PainterPredictionSimulation : Simulation<State> { }\nclass ConnectableFixtureSimulation : Simulation<State> { }\n")
+            catalog = {"schema": "shapez2-catalog/v1", "groups": [
+                {"group": "PainterDefaultVariant", "player_buildable": True, "definitions": [{"id": "PainterDefaultInternalVariant", "configurable": False}]},
+                {"group": "LogicGateAndVariant", "player_buildable": True, "definitions": [{"id": "LogicGateAndInternalVariant", "configurable": True}]},
+                {"group": "BeltDefaultVariant", "player_buildable": True, "definitions": [{"id": "BeltDefaultForwardInternalVariant", "configurable": False}]},
+            ]}
+            report = audit_game_tools.build_report(tmp, catalog, ["build_path", "place_buildings"], "test", "2026-01-01T00:00:00+00:00")
+        self.assertEqual(sorted(t["name"] for t in report["whitebox"]["tool_simulations"]), ["LogicGateAndSimulation", "PainterSimulation"])
+        self.assertEqual(report["summary"]["runtime_definitions"], 3)
+        self.assertEqual(report["coverage"]["shape_processing"]["whitebox_types"], 1)
+        self.assertEqual(report["coverage"]["shape_processing"]["runtime_definition_count"], 1)
+        self.assertEqual(report["coverage"]["shape_processing"]["coverage_level"], "generic_only")
+        self.assertTrue(report["coverage"]["shape_processing"]["gaps"])
+        self.assertEqual(report["coverage"]["signals_logic"]["runtime_definitions"], ["LogicGateAndInternalVariant"])
+        self.assertEqual(report["gaps"]["configurable_definitions_without_typed_config_tool"], ["LogicGateAndInternalVariant"])
+        rec = next(t for t in report["whitebox"]["tool_simulations"] if t["name"] == "PainterSimulation")
+        self.assertEqual((rec["source"], rec["line"]), ("Game.Content/FixtureTools.cs", 1))
+        md = audit_game_tools.render_markdown(report)
+        self.assertIn("PainterSimulation", md)
+        self.assertIn("generic_only", md)
+
+    def test_find_game_tools_catalog_distinguishes_dedicated_and_generic(self):
+        out = mcp_server.call_tool("find_game_tools", {"group": "CutterDefaultVariant"})
+        self.assertFalse(out["isError"])
+        payload = json.loads(out["content"][0]["text"])
+        self.assertEqual(payload["matched"], 1)
+        entry = payload["tools"][0]
+        self.assertEqual(entry["label"], "完整切割器")
+        self.assertEqual(entry["mcp_support"]["level"], "dedicated_cutter_route_and_shape_oracle")
+        self.assertTrue(entry["requested_dedicated"])
+        self.assertIn("plan_cutter", entry["mcp_support"]["tools"])
+        self.assertIn("mixed_feed_quadrants_not_solver_inputs", entry["mcp_support"]["blockers"])
+        self.assertIn("recipe_steps_do_not_route_full_factory", entry["mcp_support"]["blockers"])
+        self.assertNotIn("live", entry)
+        self.assertFalse(any(c["body"].get("action") == "tool_availability" for c in STATE.calls))
+        with open(mcp_server.os.path.join(mcp_server.os.path.dirname(mcp_server.__file__), "knowledge", "capabilities", "game_tools.json"), encoding="utf-8") as fh:
+            snap = json.load(fh)
+        self.assertEqual(snap["summary"]["groups"], 67)
+        self.assertEqual(snap["summary"]["definitions"], 131)
+        self.assertEqual(snap["summary"]["families"], 6)
+        self.assertEqual(snap["summary"]["requested_dedicated_groups"], 6)
+        self.assertTrue(all(e["family"] != "other" for e in snap["tools"]))
+
+    def test_find_game_tools_query_family_and_live_unlock_overlay(self):
+        out = mcp_server.call_tool("find_game_tools", {"query": "stacker"})
+        self.assertFalse(out["isError"])
+        names = [e["group"] for e in json.loads(out["content"][0]["text"])["tools"]]
+        self.assertIn("StackerDefaultVariant", names)
+        self.assertIn("StackerStraightVariant", names)
+        STATE.overrides["tool_availability"] = {"ok": True, "result": {"groups": [{"group": "BeltDefaultVariant", "available": True}, {"group": "StackerDefaultVariant", "available": False}], "total": 2, "available_count": 1, "rule": "test-game-rule"}}
+        out = mcp_server.call_tool("find_game_tools", {"group": "StackerDefaultVariant", "live": True})
+        pay = json.loads(out["content"][0]["text"])
+        self.assertFalse(pay["tools"][0]["live"]["available"])
+        self.assertEqual(pay["live"]["rule"], "test-game-rule")
+        out = mcp_server.call_tool("find_game_tools", {"unlocked": False, "family": "shape_processing"})
+        pay = json.loads(out["content"][0]["text"])
+        self.assertEqual(pay["matched"], 1)
+        self.assertEqual(pay["tools"][0]["group"], "StackerDefaultVariant")
+        self.assertIn("tool_availability", [c["body"].get("action") for c in STATE.calls])
+
+    def test_find_game_tools_reports_live_failure_and_invalid_filters(self):
+        STATE.overrides["tool_availability"] = {"ok": False, "error": {"code": "UNAVAILABLE", "message": "no live mode"}}
+        out = mcp_server.call_tool("find_game_tools", {"live": True})
+        self.assertTrue(out["isError"])
+        self.assertEqual(json.loads(out["content"][0]["text"])["error"]["code"], "UNAVAILABLE")
+        STATE.overrides.clear()
+        for args in ({"family": "bogus"}, {"support": "maybe"}, {"query": 1}, {"live": "yes"}):
+            self.assertTrue(mcp_server.call_tool("find_game_tools", args)["isError"])
+
+
+class ShapeRecipeTests(unittest.TestCase):
+    @staticmethod
+    def payload(name, args):
+        out = mcp_server.call_tool(name, args)
+        return out, json.loads(out["content"][0]["text"])
+
+    def test_rotate_quadrants_and_errors(self):
+        from shape_recipes import rotate_shape
+        self.assertEqual(rotate_shape("CuCuCrCr", 1), "CrCuCuCr")
+        self.assertEqual(rotate_shape(rotate_shape("RbRbRbRb:CrCuCuCu", 1), -1), "RbRbRbRb:CrCuCuCu")
+        self.assertEqual(rotate_shape("CrCu----", 2), "----CrCu")
+        with self.assertRaises(ValueError):
+            rotate_shape("bad", 1)
+        with self.assertRaises(ValueError):
+            rotate_shape("CuCuCuCu", 5)
+
+    def test_full_and_half_cut_keep_source_quadrant_positions(self):
+        from shape_recipes import cut_shape
+        self.assertEqual(cut_shape("CrCuCuCr", "full", "right"), "CrCu----")
+        self.assertEqual(cut_shape("CrCuCuCr", "full", "left"), "----CuCr")
+        self.assertEqual(cut_shape("CrCuCuCr", "half", "right"), "CrCu----")
+        with self.assertRaises(ValueError):
+            cut_shape("CrCuCuCr", "half", "left")
+
+    def test_stack_appends_upper_layers_and_enforces_limits(self):
+        from shape_recipes import stack_shapes
+        self.assertEqual(stack_shapes("RbRbRbRb", "CrCrCrCr"), "RbRbRbRb:CrCrCrCr")
+        with self.assertRaises(ValueError):
+            stack_shapes("RbRbRbRb:CrCrCrCr", "RbRbRbRb:CrCrCrCr", max_layers=3)
+
+    def test_mcp_query_and_validation(self):
+        out, data = self.payload("query_shape_recipe", {"action": "stack", "shape": "RbRbRbRb", "upper": "CrCrCrCr"})
+        self.assertFalse(out.get("isError"))
+        self.assertEqual(data["shape"], "RbRbRbRb:CrCrCrCr")
+        out, data = self.payload("query_shape_recipe", {"action": "cut", "shape": "CrCuCuCu", "mode": "half", "side": "left"})
+        self.assertTrue(out.get("isError"))
+        self.assertEqual(data["error"]["code"], "INVALID_ARGS")
+
+    def test_plan_complete_dataflow_for_stacked_hub_goal(self):
+        out, data = self.payload("plan_shape_recipe", {"target": "RbRbRbRb:CrCrCrCr", "resources": ["RbRbRbRb", "CuCuCuCu"], "colors": ["r"], "max_states": 300})
+        self.assertFalse(out.get("isError"))
+        ops = [s["op"] for s in data["steps"]]
+        self.assertEqual(ops[-1], "stack")
+        self.assertEqual(data["steps"][-1]["inputs"], ["RbRbRbRb", "CrCrCrCr"])
+        self.assertIn("paint", ops)
+        self.assertTrue(any(s["machine"] == "ExtractorDefaultInternalVariant" for s in data["steps"]))
+
+    def test_plan_two_raw_shapes_does_not_require_transform(self):
+        _, data = self.payload("plan_shape_recipe", {"target": "RbRbRbRb:CuCuCuCu", "resources": ["RbRbRbRb", "CuCuCuCu"]})
+        self.assertTrue(data["reachable"])
+        self.assertEqual([s["op"] for s in data["steps"]], ["extract", "extract", "stack"])
+
+    def test_plan_no_path_is_explicit_and_bounded(self):
+        out, data = self.payload("plan_shape_recipe", {"target": "WgWgWgWg:SpSpSpSp", "resources": ["CuCuCuCu"], "max_steps": 2, "max_states": 12})
+        self.assertTrue(out.get("isError"))
+        self.assertEqual(data["error"]["code"], "NO_RECIPE_PATH")
+        self.assertFalse(data["reachable"])
+        self.assertLessEqual(data["reached_states"], 12)
+        self.assertIn("sample_reachable", data)
+
+
+    def test_goal_snapshot_decodes_real_shape_codes_and_marks_complex_unsupported(self):
+        goals = {"research_level": {"lines": [{"costs": [
+            {"shape": "RbRbRbRb:CrCrCrCr", "amount": 8000, "stored": 0, "done": False},
+            {"shape": "WgWgWgWg:SpSpSpSp:RbRbRbRb:CuCuCuCu", "amount": 1, "stored": 0, "done": False},
+            {"shape": "CrCrCrCr", "amount": 2000, "stored": 3000, "done": True},
+        ]}]}, "hub_stored": []}
+        out, data = self.payload("plan_goal_recipes", {"goals": goals, "resources": ["RbRbRbRb", "CuCuCuCu"], "colors": ["r"]})
+        self.assertFalse(out.get("isError"), data)
+        self.assertEqual(data["targets_total"], 3)
+        self.assertEqual(data["active_targets"], 2)
+        by_shape = {r["shape"]: r for r in data["results"]}
+        self.assertEqual(by_shape["RbRbRbRb:CrCrCrCr"]["status"], "planned")
+        self.assertEqual(by_shape["RbRbRbRb:CrCrCrCr"]["analysis"]["layer_count"], 2)
+        self.assertEqual(by_shape["RbRbRbRb:CrCrCrCr"]["plan"]["steps"][-1]["machine"], "StackerStraightInternalVariant")
+        complex_row = by_shape["WgWgWgWg:SpSpSpSp:RbRbRbRb:CuCuCuCu"]
+        self.assertEqual(complex_row["status"], "unsupported")
+        self.assertEqual(complex_row["plan"]["error"]["code"], "UNSUPPORTED_COMPLEX_RECIPE")
+        out, data = self.payload("plan_goal_recipes", {"goals": goals, "resources": ["RbRbRbRb", "CuCuCuCu"], "colors": ["r"], "include_done": True})
+        self.assertEqual(data["evaluated"], 3)
+        self.assertEqual({r["shape"]: r for r in data["results"]}["CrCrCrCr"]["status"], "planned")
+
+# Minimal machine connector fixtures captured from the shipped building_info RPC.
+# Local tile offsets, raw connector order and item kinds are the contract under test.
+MACHINE_INFOS = {
+    "BeltDefaultForwardInternalVariant": {"tiles": [{"x": 0, "y": 0, "z": 0}], "connectors": [
+        {"x": 0, "y": 0, "z": 0, "direction": "West", "kind": "item_in", "io_type": "BuildingItemInput"},
+        {"x": 0, "y": 0, "z": 0, "direction": "East", "kind": "item_out", "io_type": "BuildingItemOutput"}]},
+    "BeltDefaultLeftInternalVariant": {"tiles": [{"x": 0, "y": 0, "z": 0}], "connectors": [
+        {"x": 0, "y": 0, "z": 0, "direction": "West", "kind": "item_in", "io_type": "BuildingItemInput"},
+        {"x": 0, "y": 0, "z": 0, "direction": "North", "kind": "item_out", "io_type": "BuildingItemOutput"}]},
+    "BeltDefaultLeftInternalVariantMirrored": {"tiles": [{"x": 0, "y": 0, "z": 0}], "connectors": [
+        {"x": 0, "y": 0, "z": 0, "direction": "West", "kind": "item_in", "io_type": "BuildingItemInput"},
+        {"x": 0, "y": 0, "z": 0, "direction": "South", "kind": "item_out", "io_type": "BuildingItemOutput"}]},
+    "ExtractorDefaultInternalVariant": {"tiles": [{"x": 0, "y": 0, "z": 0}], "connectors": [
+        {"x": 0, "y": 0, "z": 0, "direction": "East", "kind": "item_out", "io_type": "BuildingItemOutput"}]},
+    "RotatorOneQuadInternalVariant": {"tiles": [{"x": 0, "y": 0, "z": 0}], "connectors": [
+        {"x": 0, "y": 0, "z": 0, "direction": "West", "kind": "item_in", "io_type": "BuildingItemInput"},
+        {"x": 0, "y": 0, "z": 0, "direction": "East", "kind": "item_out", "io_type": "BuildingItemOutput"}]},
+    "CutterDefaultInternalVariant": {"tiles": [{"x": 0, "y": 0, "z": 0}, {"x": 0, "y": -1, "z": 0}], "connectors": [
+        {"x": 0, "y": 0, "z": 0, "direction": "West", "kind": "item_in", "io_type": "BuildingItemInput"},
+        {"x": 0, "y": -1, "z": 0, "direction": "East", "kind": "item_out", "io_type": "BuildingItemOutput"},
+        {"x": 0, "y": 0, "z": 0, "direction": "East", "kind": "item_out", "io_type": "BuildingItemOutput"}]},
+    "CutterDefaultInternalVariantMirrored": {"tiles": [{"x": 0, "y": 0, "z": 0}, {"x": 0, "y": 1, "z": 0}], "connectors": [
+        {"x": 0, "y": 0, "z": 0, "direction": "West", "kind": "item_in", "io_type": "BuildingItemInput"},
+        {"x": 0, "y": 1, "z": 0, "direction": "East", "kind": "item_out", "io_type": "BuildingItemOutput"},
+        {"x": 0, "y": 0, "z": 0, "direction": "East", "kind": "item_out", "io_type": "BuildingItemOutput"}]},
+    "CutterHalfInternalVariant": {"tiles": [{"x": 0, "y": 0, "z": 0}], "connectors": [
+        {"x": 0, "y": 0, "z": 0, "direction": "West", "kind": "item_in", "io_type": "BuildingItemInput"},
+        {"x": 0, "y": 0, "z": 0, "direction": "East", "kind": "item_out", "io_type": "BuildingItemOutput"}]},
+    "StackerStraightInternalVariant": {"tiles": [{"x": 0, "y": 0, "z": 0}, {"x": 0, "y": 0, "z": 1}], "connectors": [
+        {"x": 0, "y": 0, "z": 0, "direction": "West", "kind": "item_in", "io_type": "BuildingItemInput"},
+        {"x": 0, "y": 0, "z": 1, "direction": "West", "kind": "item_in", "io_type": "BuildingItemInput"},
+        {"x": 0, "y": 0, "z": 0, "direction": "East", "kind": "item_out", "io_type": "BuildingItemOutput"}]},
+}
+
+
+class MachineRouteTests(unittest.TestCase):
+    """Machine-route tools against a fake bridge with real game connector fixtures."""
+
+    def setUp(self):
+        from http.server import ThreadingHTTPServer
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        STATE.calls.clear(); STATE.overrides.clear(); STATE.infos.clear()
+        STATE.infos.update(MACHINE_INFOS)
+        self._url = mcp_server.BRIDGE_URL
+        mcp_server.BRIDGE_URL = "http://127.0.0.1:%d" % self.port
+        mcp_server.clear_caches()
+        self.set_world([])
+
+    def tearDown(self):
+        mcp_server.BRIDGE_URL = self._url
+        mcp_server.clear_caches()
+        STATE.infos.clear(); STATE.overrides.clear(); STATE.calls.clear()
+        self.httpd.shutdown(); self.httpd.server_close()
+
+    def set_world(self, buildings):
+        rows = ["########"] * 5
+        STATE.overrides["state"] = {"ok": True, "result": {"in_game": True, "islands": [
+            {"id": "test", "bounds": {"min_tile_x": 0, "min_tile_y": 0, "max_tile_x": 7, "max_tile_y": 4}}], "buildings": buildings}}
+        STATE.overrides["island_tiles"] = {"ok": True, "result": {"layers": [{"layer": 0, "x0": 0, "y0": 0, "width": 8, "height": 5, "rows": rows}]}}
+        STATE.overrides["resources"] = {"ok": True, "result": {"shape_patches": [{"kind": "shape", "shape": "CrCuCuCu", "bounds": {"min_tile_x": 0, "min_tile_y": 0, "max_tile_x": 7, "max_tile_y": 4}}]}}
+
+    @staticmethod
+    def call(name, args):
+        out = mcp_server.call_tool(name, args)
+        return out, json.loads(out["content"][0]["text"])
+
+    def places(self):
+        return [c for c in STATE.calls if c["body"].get("action") == "place_buildings"]
+
+    def test_typed_ports_roles_footprints_and_rotations(self):
+        import machine_routes as mr
+        full = mr.machine_ports("CutterDefaultInternalVariant", 3, 1, 0, 0, STATE.infos)
+        self.assertEqual([(p["role"], p["target"]) for p in full if p["flow"] == "out"], [("left", [4, 0, 0]), ("right", [4, 1, 0])])
+        mirrored = mr.machine_ports("CutterDefaultInternalVariantMirrored", 3, 1, 0, 0, STATE.infos)
+        self.assertEqual([(p["role"], p["target"]) for p in mirrored if p["flow"] == "out"], [("left", [4, 2, 0]), ("right", [4, 1, 0])])
+        half = mr.machine_ports("CutterHalfInternalVariant", 3, 1, 0, 0, STATE.infos)
+        self.assertEqual([p["role"] for p in half], ["input", "right"])
+        rotated = mr.machine_ports("ExtractorDefaultInternalVariant", 2, 2, 0, 1, STATE.infos)
+        self.assertEqual((rotated[0]["direction"], rotated[0]["target"]), ("S", [2, 3, 0]))
+        stacker = mr.machine_ports("StackerStraightInternalVariant", 4, 2, 0, 0, STATE.infos)
+        self.assertEqual({p["role"]: p["z"] for p in stacker}, {"lower": 0, "upper": 1, "output": 0})
+
+    def test_extractor_to_two_kinds_of_machine_dryrun_and_actual(self):
+        out, data = self.call("plan_extractor_connection", {"x": 0, "y": 2, "rotation": 0, "sink": {"definition": "RotatorOneQuadInternalVariant", "x": 3, "y": 2}})
+        self.assertFalse(out.get("isError"), data)
+        self.assertTrue(data["ok"] and data["dry_run"] and data["flow_verified"] and data["valid"])
+        self.assertEqual([(e["definition"], e["x"], e["y"]) for e in data["items"]], [("ExtractorDefaultInternalVariant", 0, 2), ("BeltDefaultForwardInternalVariant", 1, 2), ("BeltDefaultForwardInternalVariant", 2, 2), ("RotatorOneQuadInternalVariant", 3, 2)])
+        self.assertEqual(data["resource_check"]["shape"], "CrCuCuCu")
+        self.assertEqual(data["matched_connector_count"], 3)
+        self.assertEqual(self.places(), [])
+        out, data = self.call("plan_extractor_connection", {"x": 0, "y": 2, "sink": {"definition": "CutterDefaultInternalVariant", "x": 3, "y": 2}, "dry_run": False})
+        self.assertFalse(out.get("isError"), data)
+        self.assertEqual(len(data["items"]), 4)
+        self.assertEqual(data["sink_port"]["role"], "input")
+        self.assertEqual(len(self.places()), 1)
+        self.assertEqual(len(self.places()[0]["body"]["params"]["items"]), 4)
+
+    def test_extractor_requires_resource_and_stacker_port_choice(self):
+        out, data = self.call("plan_extractor_connection", {"x": 9, "y": 2, "sink": {"definition": "RotatorOneQuadInternalVariant", "x": 12, "y": 2}})
+        self.assertTrue(out.get("isError")); self.assertEqual(data["error"]["code"], "NOT_ON_RESOURCE")
+        sink = {"definition": "StackerStraightInternalVariant", "x": 3, "y": 2}
+        out, data = self.call("plan_extractor_connection", {"x": 0, "y": 2, "sink": sink})
+        self.assertTrue(out.get("isError")); self.assertEqual(data["error"]["code"], "UNKNOWN_PORT")
+        out, data = self.call("plan_extractor_connection", {"x": 0, "y": 2, "sink": sink, "sink_port": "upper"})
+        self.assertTrue(out.get("isError")); self.assertEqual(data["error"]["code"], "UNSUPPORTED_Z_LAYER")
+        out, data = self.call("plan_extractor_connection", {"x": 0, "y": 2, "sink": sink, "sink_port": "lower"})
+        self.assertFalse(out.get("isError"), data)
+        self.assertEqual(data["sink_port"]["z"], 0)
+        self.assertEqual(data["sink_port"]["role"], "lower")
+        self.assertEqual(self.places(), [])
+
+    def test_blocked_route_is_never_placed_and_skipped_preflight_refuses_actual(self):
+        self.set_world([{"id": "obstacle", "definition": "BeltDefaultForwardInternalVariant", "x": 1, "y": 2, "z": 0, "rotation": 0}])
+        args = {"x": 0, "y": 2, "sink": {"definition": "RotatorOneQuadInternalVariant", "x": 3, "y": 2}, "dry_run": False}
+        out, data = self.call("plan_extractor_connection", args)
+        self.assertTrue(out.get("isError")); self.assertEqual(data["error"]["code"], "ROUTE_PREFLIGHT_FAILED")
+        self.assertEqual(self.places(), [])
+        self.set_world([])
+        args = {"source": {"definition": "ExtractorDefaultInternalVariant", "x": 0, "y": 2}, "sink": {"definition": "RotatorOneQuadInternalVariant", "x": 3, "y": 2}, "check": False, "dry_run": False}
+        out, data = self.call("plan_machine_connection", args)
+        self.assertTrue(out.get("isError")); self.assertEqual(data["error"]["code"], "PREFLIGHT_REQUIRED")
+        self.assertEqual(self.places(), [])
+        STATE.overrides["place_buildings"] = {"ok": True, "result": {"succeeded": 1, "failed": 2, "results": []}}
+        out, data = self.call("plan_extractor_connection", {"x": 0, "y": 2, "sink": {"definition": "RotatorOneQuadInternalVariant", "x": 3, "y": 2}, "dry_run": False})
+        self.assertTrue(out.get("isError")); self.assertEqual(data["error"]["code"], "PLACEMENT_PARTIAL")
+        self.assertEqual((data["succeeded"], data["failed"]), (1, 2))
+
+    def test_cutter_modes_shape_oracle_and_errors(self):
+        expected = {"full": ("CutterDefaultInternalVariant", {"left": "----CuCr", "right": "CrCu----"}), "full_mirrored": ("CutterDefaultInternalVariantMirrored", {"left": "----CuCr", "right": "CrCu----"}), "half": ("CutterHalfInternalVariant", {"right": "CrCu----"})}
+        for mode, (definition, shapes) in expected.items():
+            out, data = self.call("plan_cutter", {"mode": mode, "rotation": 0, "x": 3, "y": 2, "input_shape": "CrCuCuCr", "dry_run": False})
+            self.assertFalse(out.get("isError"), data)
+            self.assertTrue(data["ok"] and data["preflight_checked"] and data["valid"])
+            self.assertEqual(data["machine"]["definition"], definition)
+            self.assertEqual(data["expected_outputs"], shapes)
+            self.assertFalse(data["flow_verified"])
+            if mode == "half":
+                self.assertEqual(data["discarded"], {"left": "----CuCr"})
+                self.assertEqual(data["provider_indices"], {"right": 0})
+            else:
+                self.assertEqual(data["provider_indices"], {"left": 0, "right": 1})
+        self.assertEqual(len(self.places()), 3)
+        for args in ({"mode": "bogus"}, {"rotation": 4}, {"rotation": True}, {"input_shape": "bad"}):
+            out, data = self.call("plan_cutter", args)
+            self.assertTrue(out.get("isError"), args); self.assertEqual(data["error"]["code"], "INVALID_ARGS")
+        out, data = self.call("plan_cutter", {"mode": "half", "input_shape": "----CuCr"})
+        self.assertIn("warning", data)
+        self.assertEqual(data["expected_outputs"]["right"], None)
+
+    def test_full_cutter_network_directed_outputs_and_half_role_validation(self):
+        args = {"mode": "full", "x": 3, "y": 1, "input_shape": "CrCuCuCr", "feed_from": {"machine": {"definition": "RotatorOneQuadInternalVariant", "x": 0, "y": 1}}, "outputs": [
+            {"role": "left", "machine": {"definition": "RotatorOneQuadInternalVariant", "x": 6, "y": 0}},
+            {"role": "right", "machine": {"definition": "RotatorOneQuadInternalVariant", "x": 6, "y": 1}}]}
+        out, data = self.call("plan_cutter", args)
+        self.assertFalse(out.get("isError"), data)
+        self.assertTrue(data["ok"] and data["dry_run"] and data["flow_verified"] and data["valid"] and data["preflight_checked"])
+        by_xy = {(e["x"], e["y"]): e for e in data["items"]}
+        self.assertEqual(by_xy[(3, 1)]["definition"], "CutterDefaultInternalVariant")
+        self.assertEqual((by_xy[(4, 0)]["rotation"], by_xy[(4, 1)]["rotation"]), (0, 0))
+        self.assertEqual(len([e for e in data["items"] if e["definition"].startswith("Belt")]), 6)
+        self.assertEqual(sorted((x, y) for (x, y), e in by_xy.items() if e["definition"].startswith("Belt")), [(1, 1), (2, 1), (4, 0), (4, 1), (5, 0), (5, 1)])
+        self.assertEqual(self.places(), [])
+        out, data = self.call("plan_cutter", dict(args, dry_run=False))
+        self.assertFalse(out.get("isError"), data)
+        self.assertEqual(data["succeeded"], None)  # default fake RPC has no placement result counters
+        self.assertEqual(len(self.places()), 1)
+        bad = dict(args, mode="half")
+        out, data = self.call("plan_cutter", bad)
+        self.assertTrue(out.get("isError")); self.assertEqual(data["error"]["code"], "INVALID_ARGS")
+        no_check = dict(args, check=False, dry_run=False)
+        out, data = self.call("plan_cutter", no_check)
+        self.assertTrue(out.get("isError")); self.assertEqual(data["error"]["code"], "PREFLIGHT_REQUIRED")
+        self.assertEqual(len(self.places()), 1)
+
+
+class SignalDeviceTests(unittest.TestCase):
+    """Dedicated signal readback against fixed live-shaped probe payloads."""
+
+    DISPLAY = {"x": 5, "y": 373, "z": 0, "definition": "DisplayDefaultInternalVariant", "building_id": "131", "simulation_found": True, "configuration": None, "simulation_type": "DisplaySimulation", "signals": {"LastInput": {"present": True, "type": "NullSignal", "raw": "[null]", "truthy": False}}}
+
+    CONTROLLED = {"x": 5, "y": 370, "z": 0, "definition": "ControlledSignalReceiverInternalVariant", "building_id": "132", "simulation_found": True, "configuration": {"type": "GlobalSignalReceiverConfiguration", "ChannelId": {"raw": "Game.Content.Features.Signals.Channels.SignalChannelId", "Uid": 33554432}}, "simulation_type": "ControlledSignalReceiverSimulation", "signals": {"LastControlSignal": {"present": True, "type": "NullSignal", "raw": "[null]", "truthy": False}, "LastOutputSignal": {"present": True, "type": "NullSignal", "raw": "[null]", "truthy": False}}}
+
+    def setUp(self):
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        STATE.calls.clear(); STATE.overrides.clear(); STATE.infos.clear()
+        self._url = mcp_server.BRIDGE_URL
+        mcp_server.BRIDGE_URL = "http://127.0.0.1:%d" % self.port
+        mcp_server.clear_caches()
+
+    def tearDown(self):
+        mcp_server.BRIDGE_URL = self._url
+        mcp_server.clear_caches()
+        STATE.overrides.clear(); STATE.calls.clear()
+        self.httpd.shutdown(); self.httpd.server_close()
+
+    @staticmethod
+    def call(name, args):
+        out = mcp_server.call_tool(name, args)
+        return out, json.loads(out["content"][0]["text"])
+
+    def respond(self, result):
+        STATE.overrides["signal_probe"] = {"ok": True, "result": result}
+
+    def test_both_tools_have_distinct_readback_schemas(self):
+        resp = mcp_server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        by_name = {t["name"]: t for t in resp["result"]["tools"]}
+        for name in ("inspect_display", "inspect_controlled_signal_receiver"):
+            schema = by_name[name]["inputSchema"]
+            self.assertEqual(set(schema["properties"]), {"x", "y", "z"})
+            self.assertEqual(set(schema["required"]), {"x", "y"})
+        self.assertNotEqual(by_name["inspect_display"]["description"], by_name["inspect_controlled_signal_receiver"]["description"])
+        self.assertIn("no persistent writable configuration", by_name["inspect_display"]["description"])
+        self.assertIn("would not retarget", by_name["inspect_controlled_signal_receiver"]["description"].lower())
+
+    def test_display_live_null_and_non_null_readback(self):
+        self.respond(dict(self.DISPLAY))
+        out, data = self.call("inspect_display", {"x": 5, "y": 373})
+        self.assertFalse(out.get("isError"), data)
+        self.assertTrue(data["ok"]); self.assertEqual(data["device"], "display")
+        self.assertEqual(data["building_id"], "131")
+        self.assertEqual(data["position"], {"x": 5, "y": 373, "z": 0})
+        self.assertEqual(data["last_input"], {"type": "NullSignal", "raw": "[null]", "truthy": False})
+        self.assertIsNone(data["configuration"]); self.assertEqual(data["configurable_fields"], [])
+        self.assertFalse(data["config_write_supported"])
+        self.assertEqual(data["capabilities"], {"runtime_readback": True, "static_configuration": False, "transport_write": False})
+        self.assertEqual(STATE.calls[-1]["body"], {"action": "signal_probe", "params": {"x": 5, "y": 373, "z": 0}})
+        changed = dict(self.DISPLAY, signals={"LastInput": {"present": True, "type": "IntegerSignal", "raw": "[int:42]", "truthy": True, "value": 42}})
+        self.respond(changed)
+        out, data = self.call("inspect_display", {"x": 5, "y": 373, "z": 0})
+        self.assertFalse(out.get("isError"), data)
+        self.assertEqual(data["last_input"]["value"], 42); self.assertTrue(data["last_input"]["truthy"])
+
+    def test_display_failures_and_invalid_arguments(self):
+        bad_payloads = [(dict(self.DISPLAY, definition="BeltDefaultForwardInternalVariant"), "WRONG_DEFINITION"), (dict(self.DISPLAY, simulation_found=False), "SIMULATION_UNAVAILABLE"), (dict(self.DISPLAY, simulation_error="unsupported_signal_simulation"), "SIMULATION_ERROR"), (dict(self.DISPLAY, simulation_type="RotatorSimulation"), "UNSUPPORTED_SIMULATION"), (dict(self.DISPLAY, signals={}), "SIGNAL_READBACK_UNAVAILABLE"), (dict(self.DISPLAY, configuration={"type": "Unexpected"}), "CONFIG_READBACK_ERROR"), (dict(self.DISPLAY, configuration_error="denied"), "CONFIG_READBACK_ERROR")]
+        for payload, code in bad_payloads:
+            self.respond(payload)
+            out, data = self.call("inspect_display", {"x": 5, "y": 373})
+            self.assertTrue(out.get("isError"), code); self.assertEqual(data["error"]["code"], code)
+        STATE.overrides["signal_probe"] = {"ok": False, "error": {"code": "UNKNOWN_ACTION", "message": "old bridge"}}
+        out, data = self.call("inspect_display", {"x": 5, "y": 373})
+        self.assertTrue(out.get("isError")); self.assertEqual(data["error"]["code"], "UNKNOWN_ACTION")
+        for args in ({}, {"x": 5}, {"y": 373}, {"x": "5", "y": 373}, {"x": True, "y": 373}, {"x": 5, "y": 373, "z": 0.5}, {"x": 5, "y": 373, "write": True}):
+            out, data = self.call("inspect_display", args)
+            self.assertTrue(out.get("isError"), args); self.assertEqual(data["error"]["code"], "INVALID_ARGS")
+
+    def test_controlled_plain_mirrored_and_dynamic_signal_readback(self):
+        for i, definition in enumerate(("ControlledSignalReceiverInternalVariant", "ControlledSignalReceiverInternalVariantMirrored")):
+            fresh = json.loads(json.dumps(self.CONTROLLED))
+            fresh.update(definition=definition, building_id=str(132 + i), x=5 + 3 * i)
+            fresh["signals"] = {"LastControlSignal": {"present": True, "type": "IntegerSignal", "raw": "[int:42]", "truthy": True, "value": 42}, "LastOutputSignal": {"present": True, "type": "FluidSignal", "raw": "Fluid", "truthy": True, "value": {"type": "ColorFluid", "raw": "blue", "Code": "b"}}}
+            self.respond(fresh)
+            out, data = self.call("inspect_controlled_signal_receiver", {"x": 5 + 3 * i, "y": 370})
+            self.assertFalse(out.get("isError"), data)
+            self.assertTrue(data["ok"]); self.assertEqual(data["definition"], definition)
+            self.assertEqual(data["last_control_signal"]["value"], 42); self.assertTrue(data["last_control_signal"]["truthy"])
+            self.assertEqual(data["last_output_signal"]["type"], "FluidSignal"); self.assertEqual(data["last_output_signal"]["value"]["Code"], "b")
+            cfg = data["configuration"]
+            self.assertEqual(cfg["type"], "GlobalSignalReceiverConfiguration"); self.assertFalse(cfg["used_by_simulation"])
+            self.assertEqual(cfg["ChannelId"], {"uid": 33554432, "hex": "0x02000000"})
+            self.assertEqual(data["configurable_fields"], []); self.assertFalse(data["config_write_supported"])
+            self.assertTrue(data["capabilities"]["dynamic_control_signal_selects_channel"]); self.assertTrue(data["capabilities"]["legacy_configuration_readback"])
+            self.assertTrue(data["limitations"])
+
+    def test_channel_id_opaque_readback(self):
+        import signal_devices
+        self.assertEqual(signal_devices.read_channel_id(33554432), {"uid": 33554432, "hex": "0x02000000"})
+        self.assertEqual(signal_devices.read_channel_id(-1), {"uid": -1, "hex": "0xFFFFFFFF"})
+        self.assertEqual(signal_devices.read_channel_id(0), {"uid": 0, "hex": "0x00000000"})
+        self.assertNotIn("decoded", signal_devices.read_channel_id(33554432))
+        for uid in (None, True, "33554432", 1.5):
+            with self.assertRaises(signal_devices.SignalDeviceError) as ctx:
+                signal_devices.read_channel_id(uid)
+            self.assertEqual(ctx.exception.code, "CONFIG_READBACK_ERROR")
+
+    def test_controlled_failures_are_explicit(self):
+        bad_payloads = []
+        p = json.loads(json.dumps(self.CONTROLLED)); p["definition"] = "DisplayDefaultInternalVariant"; bad_payloads.append((p, "WRONG_DEFINITION"))
+        p = json.loads(json.dumps(self.CONTROLLED)); p["simulation_found"] = False; bad_payloads.append((p, "SIMULATION_UNAVAILABLE"))
+        p = json.loads(json.dumps(self.CONTROLLED)); p["simulation_type"] = "DisplaySimulation"; bad_payloads.append((p, "UNSUPPORTED_SIMULATION"))
+        p = json.loads(json.dumps(self.CONTROLLED)); p["simulation_error"] = "read denied"; bad_payloads.append((p, "SIMULATION_ERROR"))
+        p = json.loads(json.dumps(self.CONTROLLED)); p["configuration"] = None; bad_payloads.append((p, "CONFIG_READBACK_ERROR"))
+        p = json.loads(json.dumps(self.CONTROLLED)); p["configuration"]["ChannelId"] = {"Uid": "bad"}; bad_payloads.append((p, "CONFIG_READBACK_ERROR"))
+        p = json.loads(json.dumps(self.CONTROLLED)); del p["signals"]["LastOutputSignal"]; bad_payloads.append((p, "SIGNAL_READBACK_UNAVAILABLE"))
+        for payload, code in bad_payloads:
+            self.respond(payload)
+            out, data = self.call("inspect_controlled_signal_receiver", {"x": 5, "y": 370})
+            self.assertTrue(out.get("isError"), code); self.assertEqual(data["error"]["code"], code)
+        STATE.overrides["signal_probe"] = {"ok": False, "error": {"code": "UNKNOWN_ACTION", "message": "bridge too old"}}
+        out, data = self.call("inspect_controlled_signal_receiver", {"x": 5, "y": 370})
+        self.assertTrue(out.get("isError")); self.assertEqual(data["error"]["code"], "UNKNOWN_ACTION")
+        self.assertTrue(all(c["body"].get("action") == "signal_probe" for c in STATE.calls))
+
+
 if __name__ == "__main__":
-    unittest.main()
+        unittest.main()

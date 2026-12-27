@@ -334,6 +334,111 @@ def analyze_connections(buildings: Sequence[Dict[str, Any]], info_by_definition:
     }
 
 
+_TRANSPORT_MARKERS = (
+    "BeltDefault", "Merger", "Splitter", "PipeForward", "PipeLeft", "PipeJunction", "PipeCross",
+    "PipeUpForward", "Lift1UpForward", "Lift1DownForward",
+)
+
+
+def is_transport_definition(definition: Any) -> bool:
+    """True for passive conveyor/pipe segments whose open ports are dangling links."""
+    name = str(definition or "")
+    return any(name.startswith(marker) or marker in name for marker in _TRANSPORT_MARKERS)
+
+
+def analyze_orphans(
+    buildings: Sequence[Dict[str, Any]],
+    info_by_definition: Dict[str, Dict[str, Any]],
+    scope_ids: Optional[Set[str]] = None,
+) -> Dict[str, Any]:
+    """Find conveyor/pipe endpoints with no valid peer (head, tail or open junction).
+
+    A connector counts as linked only when the opposite facing connector on the adjacent
+    tile is matched (same medium and compatible flow). Legitimate machine ports are not
+    reported; only passive transport segments with dangling ends are.
+    """
+    world = _index_world(buildings, info_by_definition)
+    match = _match_connectors(world["connectors"], world["by_pos"])
+    labels = {str(b.get("id", "")): b for b in buildings or [] if isinstance(b, dict)}
+    scope = {str(x) for x in scope_ids} if scope_ids is not None else None
+    endpoints: List[Dict[str, Any]] = []
+    role_counts = {"head": 0, "tail": 0, "junction": 0}
+    for c in world["connectors"]:
+        if scope is not None and c["building"] not in scope:
+            continue
+        if not is_transport_definition(c["definition"]):
+            continue
+        if _connector_key(c) in match:
+            continue
+        reason, detail = _classify_unmatched(c, world["by_pos"], world["tile_owner"])
+        role = {"in": "head", "out": "tail"}.get(c["flow"], "junction")
+        role_counts[role] += 1
+        b = labels.get(c["building"], {})
+        endpoints.append({
+            "id": c["building"], "definition": c["definition"], "label": building_label(b),
+            "role": role, "kind": c["kind"], "dir": c["direction"],
+            "at": [c["x"], c["y"], c["z"]], "target": list(connector_target(c)),
+            "reason": reason, "detail": detail,
+        })
+    endpoints.sort(key=lambda e: (e["at"][1], e["at"][0], e["at"][2], str(e["id"]), e["kind"]))
+    return {
+        "orphan_count": len(endpoints), "orphan_endpoints": endpoints,
+        "orphan_building_count": len({e["id"] for e in endpoints}),
+        "orphan_roles": role_counts, "orphan_free": len(endpoints) == 0,
+        "warnings": list(world["warnings"]),
+    }
+
+
+def exit_block_conflicts(
+    existing: Sequence[Dict[str, Any]],
+    planned: Sequence[Dict[str, Any]],
+    info_by_definition: Dict[str, Dict[str, Any]],
+    max_conflicts: int = 100,
+) -> Dict[str, Any]:
+    """Report planned tiles that sit on another building's open exit without receiving it.
+
+    Overlay existing + planned buildings, match physical connectors, and flag any outgoing
+    connector whose target tile belongs to a planned building but has no valid peer there.
+    A route that plugs into the exit with the correctly facing receiver is allowed.
+    """
+    tagged_existing = [dict(b, id=str(b.get("id", "__existing_%d__" % i))) for i, b in enumerate(existing or []) if isinstance(b, dict)]
+    tagged_planned = [dict(e, id="__planned_%d__" % i) for i, e in enumerate(planned or []) if isinstance(e, dict)]
+    combined = tagged_existing + tagged_planned
+    world = _index_world(combined, info_by_definition)
+    match = _match_connectors(world["connectors"], world["by_pos"])
+    conflicts: List[Dict[str, Any]] = []
+    warnings: List[Dict[str, Any]] = []
+    truncated = 0
+    for c in world["connectors"]:
+        if c["flow"] == "in" or _connector_key(c) in match:
+            continue
+        target = connector_target(c)
+        owner = world["tile_owner"].get(target)
+        if not owner:
+            continue
+        owner_id = owner.split(":", 1)[0]
+        if owner_id == c["building"] or not owner_id.startswith("__planned_"):
+            continue
+        if not owner_id.endswith("__"):
+            continue
+        try:
+            idx = int(owner_id[len("__planned_"):-2])
+        except ValueError:
+            continue
+        if len(conflicts) >= max_conflicts:
+            truncated += 1
+            continue
+        conflicts.append({
+            "entity": idx, "definition": tagged_planned[idx].get("definition"),
+            "at": list(target), "reason": "blocks_exit",
+            "detail": "planned %s occupies the open %s exit from %s" % (owner, c["medium"], building_label(next((b for b in combined if str(b.get("id")) == c["building"]), {"id": c["building"], "definition": c["definition"], "x": c["x"], "y": c["y"], "z": c["z"]}))),
+            "blocked_source": {"id": c["building"], "definition": c["definition"], "kind": c["kind"], "dir": c["direction"], "at": [c["x"], c["y"], c["z"]], "target": list(target)},
+        })
+    if truncated:
+        warnings.append({"message": "%d more exit-block conflicts omitted" % truncated})
+    return {"conflicts": conflicts, "conflict_count": len(conflicts) + truncated, "warnings": warnings}
+
+
 def trace_flow(
     buildings: Sequence[Dict[str, Any]],
     info_by_definition: Dict[str, Dict[str, Any]],
@@ -620,4 +725,3 @@ def render_map(
         "legend": {g: d for d, g in glyphs.items()},
         "clipped_tiles": clipped,
     }
-

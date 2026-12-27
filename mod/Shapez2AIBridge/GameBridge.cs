@@ -315,6 +315,9 @@ public static class GameBridge
             case "building_info":
                 return BuildingInfo(p);
 
+            case "tool_availability":
+                return ToolAvailability(p);
+
             case "shape_legend":
                 return ShapeLegend();
 
@@ -341,6 +344,9 @@ public static class GameBridge
 
             case "flow_probe":
                 return FlowProbe(p);
+
+            case "signal_probe":
+                return SignalProbe(p);
 
             case "place_islands":
                 EnsureNotPaused();
@@ -1706,6 +1712,36 @@ public static class GameBridge
 
     // ------------------------------------------------------------------ island catalog / placement
 
+    /// <summary>Read-only per-group availability using the game's own placement rules for the active player.</summary>
+    private static object ToolAvailability(JObject p)
+    {
+        GameSessionOrchestrator session = RequireSession();
+        GameMode mode = Field<GameMode>(session, "Mode");
+        Player player = session.LocalPlayer;
+        PlayerActionManager actions = Field<PlayerActionManager>(session, "PlayerActions");
+        IInteractionMode interaction = GetInteractionMode(actions);
+        if (interaction == null) throw new RpcException("UNAVAILABLE", "cannot read the active interaction mode");
+        var groups = new List<object>();
+        int available = 0;
+        foreach (IBuildingDefinitionGroup group in mode.Buildings.All)
+        {
+            bool allowed = interaction.AllowBuildingGroup(player, group.Id, IslandDefinitionId.Invalid);
+            if (allowed) available++;
+            groups.Add(new Dictionary<string, object>
+            {
+                ["group"] = group.Id.ToString(),
+                ["available"] = allowed
+            });
+        }
+        return new Dictionary<string, object>
+        {
+            ["groups"] = groups,
+            ["total"] = groups.Count,
+            ["available_count"] = available,
+            ["rule"] = "IInteractionMode.AllowBuildingGroup(player, groupId, IslandDefinitionId.Invalid)"
+        };
+    }
+
     private static IIslandDefinition ResolveIslandDefinition(GameMode mode, string name)
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
@@ -1824,6 +1860,15 @@ public static class GameBridge
             }
         }
         catch { }
+        // IslandConnectorData keeps its entries in a private array and implements the
+        // connector-data contract explicitly. Prefer that public contract over field probing.
+        try
+        {
+            IIslandConnectorData icon = data as IIslandConnectorData;
+            if (icon != null) listObj = icon.ConnectorsOfType<IIslandConnector>();
+            else target.Add(new Dictionary<string, object> { ["kind"] = "DIAG_NOT_ICD", ["runtime_type"] = data.GetType().FullName ?? data.GetType().Name });
+        }
+        catch (Exception ex) { target.Add(new Dictionary<string, object> { ["kind"] = "DIAG_ERROR", ["message"] = ex.GetType().Name + ": " + ex.Message }); }
         var en = listObj as System.Collections.IEnumerable;
         if (en == null) return;
         foreach (object io in en)
@@ -2578,6 +2623,131 @@ public static class GameBridge
             catch { }
         }
         return null;
+    }
+
+    // ------------------------------------------------------------------ signal device readback
+
+    private static object SignalValue(object sig, int depth)
+    {
+        if (sig == null) return null;
+        Type t = sig.GetType();
+        if (t.IsPrimitive || t.IsEnum || sig is string || sig is decimal) return sig;
+        string raw = null;
+        try { raw = sig.ToString(); } catch { }
+        var d = new Dictionary<string, object> { ["type"] = t.Name, ["raw"] = raw };
+        if (depth > 0)
+        {
+            try
+            {
+                PropertyInfo[] props = t.GetProperties(BindingFlags.Instance | BindingFlags.Public);
+                foreach (PropertyInfo prop in props)
+                {
+                    if (prop.GetIndexParameters().Length != 0) continue;
+                    string name = prop.Name;
+                    if (depth >= 2 && name != "Color" && name != "Code" && name != "Uid") continue;
+                    try
+                    {
+                        object v = prop.GetValue(sig, null);
+                        if (v == null || v is string || v.GetType().IsPrimitive || v.GetType().IsEnum) d[name] = v;
+                        else if (depth < 2) d[name] = SignalValue(v, depth + 1);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+        return d;
+    }
+
+    private static object DescribeSignal(object sig)
+    {
+        if (sig == null) return new Dictionary<string, object> { ["present"] = false };
+        Type t = sig.GetType();
+        var d = new Dictionary<string, object> { ["present"] = true, ["type"] = t.Name };
+        try { d["raw"] = sig.ToString(); } catch { d["raw"] = null; }
+        try
+        {
+            MethodInfo truthy = t.GetMethod("IsTruthy", InstanceFlags, null, Type.EmptyTypes, null);
+            if (truthy != null && truthy.ReturnType == typeof(bool)) d["truthy"] = truthy.Invoke(sig, null);
+        }
+        catch { }
+        try
+        {
+            object value = ReadMember(sig, "Value", 6);
+            if (value != null) d["value"] = SignalValue(value, 0);
+        }
+        catch { }
+        return d;
+    }
+
+    private static object SignalProbe(JObject p)
+    {
+        GameSessionOrchestrator session = RequireSession();
+        IMapModel map = Field<IMapModel>(session, "MapModel");
+        int x = RequireInt(p, "x"), y = RequireInt(p, "y"), z = p["z"]?.Value<int?>() ?? 0;
+        var pos = new GlobalTileCoordinate(x, y, (short)z);
+        BuildingModel b;
+        if (!map.TryGetBuilding(pos, out b) || b == null || b.Definition == null)
+            throw new RpcException("BUILDING_NOT_FOUND", "no building at " + x + "," + y + "," + z);
+        var result = new Dictionary<string, object>
+        {
+            ["x"] = x, ["y"] = y, ["z"] = z,
+            ["definition"] = b.Definition.Id.ToString(), ["building_id"] = b.Id.ToString(),
+            ["simulation_found"] = false
+        };
+        try
+        {
+            object cfg = b.Configuration;
+            if (cfg == null) result["configuration"] = null;
+            else
+            {
+                var cd = new Dictionary<string, object> { ["type"] = cfg.GetType().Name };
+                object channel = ReadMember(cfg, "ChannelId", 8);
+                if (channel != null)
+                {
+                    string raw = channel.ToString();
+                    var chd = new Dictionary<string, object> { ["raw"] = raw };
+                    foreach (FieldInfo f in channel.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                    {
+                        if (f.FieldType.IsPrimitive) chd[f.Name] = f.GetValue(channel);
+                    }
+                    cd["ChannelId"] = chd;
+                }
+                result["configuration"] = cd;
+            }
+        }
+        catch (Exception ex) { result["configuration_error"] = ex.GetType().Name + ": " + ex.Message; }
+        try
+        {
+            ILocalizedTileSimulation ts;
+            if (map.Simulator.TryFindTileSimulation(pos, out ts) && ts != null)
+            {
+                object sim = ts.Simulation;
+                if (sim != null)
+                {
+                    string simName = sim.GetType().Name;
+                    result["simulation_found"] = true;
+                    result["simulation_type"] = simName;
+                    if (simName == "DisplaySimulation")
+                    {
+                        var signals = new Dictionary<string, object>();
+                        foreach (string field in new[] { "LastInput" })
+                            signals[field] = DescribeSignal(ReadMember(sim, field, 8));
+                        result["signals"] = signals;
+                    }
+                    else if (simName == "ControlledSignalReceiverSimulation")
+                    {
+                        var signals = new Dictionary<string, object>();
+                        foreach (string field in new[] { "LastControlSignal", "LastOutputSignal" })
+                            signals[field] = DescribeSignal(ReadMember(sim, field, 8));
+                        result["signals"] = signals;
+                    }
+                    else result["simulation_error"] = "unsupported_signal_simulation";
+                }
+            }
+        }
+        catch (Exception ex) { result["simulation_error"] = ex.GetType().Name + ": " + ex.Message; }
+        return result;
     }
 
     private static object FlowProbe(JObject p)

@@ -1,0 +1,2242 @@
+{
+  "schema": "shapez2-whitebox-tools/v1",
+  "generated_at": "2026-12-26T18:05:05+00:00",
+  "authority": {
+    "source_root": "E:\\shapez 2\\AssetRipper_export_20261223_173152\\Scripts",
+    "whitebox": "exported C# simulation classes under Game.Content / Game.Content.Features (prediction excluded)",
+    "runtime_catalog": "knowledge/catalog/buildings.json bridge snapshot",
+    "media_used": false
+  },
+  "catalog": {
+    "schema": "shapez2-catalog/v1",
+    "generated_at": "2026-12-19T14:02:34+00:00",
+    "game_version": "1.3.0-rc1",
+    "mod_version": "0.0.1",
+    "group_count": 67,
+    "definition_count": 131,
+    "player_buildable_groups": 67,
+    "configurable_definitions": [
+      "ButtonDefaultInternalVariant",
+      "ConstantSignalDefaultInternalVariant",
+      "ControlledSignalReceiverInternalVariant",
+      "ControlledSignalReceiverInternalVariantMirrored",
+      "LabelDefaultInternalVariant",
+      "LogicGateCompareInternalVariant",
+      "LogicGateCompareInternalVariantMirrored",
+      "SandboxFluidProducerDefaultInternalVariant",
+      "SandboxItemProducerDefaultInternalVariant",
+      "WireGlobalTransmitterReceiverInternalVariant"
+    ],
+    "groups": [
+      {
+        "group": "BeltDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "BeltDefaultForwardInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "BeltDefaultLeftInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "BeltDefaultLeftInternalVariantMirrored",
+            "family": "belts_transport",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "BeltFilterDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "BeltFilterDefaultInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "BeltFilterDefaultInternalVariantMirrored",
+            "family": "belts_transport",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "BeltPortReceiverVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "BeltPortReceiverInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "BeltPortSenderVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "BeltPortSenderInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "BeltReaderDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "BeltReaderDefaultInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "BeltReaderDefaultInternalVariantMirrored",
+            "family": "belts_transport",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "ButtonDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "ButtonDefaultInternalVariant",
+            "family": "signals_logic",
+            "configurable": true
+          }
+        ]
+      },
+      {
+        "group": "ConstantSignalDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "ConstantSignalDefaultInternalVariant",
+            "family": "signals_logic",
+            "configurable": true
+          }
+        ]
+      },
+      {
+        "group": "CrystalGeneratorDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "CrystalGeneratorDefaultInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          },
+          {
+            "id": "CrystalGeneratorDefaultInternalVariantMirrored",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "CutterDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "CutterDefaultInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          },
+          {
+            "id": "CutterDefaultInternalVariantMirrored",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "CutterHalfVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "CutterHalfInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "DisplayDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "DisplayDefaultInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "Display2x2Variant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "Display2x2InternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          },
+          {
+            "id": "Display2x2InternalVariantMirrored",
+            "family": "signals_logic",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "Display3x3Variant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "Display3x3InternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          },
+          {
+            "id": "Display3x3InternalVariantMirrored",
+            "family": "signals_logic",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "ExtractorDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "ExtractorDefaultInternalVariant",
+            "family": "extraction_storage",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "FluidPortReceiverVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "FluidPortReceiverInternalVariant",
+            "family": "fluids",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "FluidPortSenderVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "FluidPortSenderInternalVariant",
+            "family": "fluids",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "FluidStorageDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "FluidStorageDefaultInternalVariant",
+            "family": "fluids",
+            "configurable": false
+          },
+          {
+            "id": "FluidStorageDefaultInternalVariantMirrored",
+            "family": "fluids",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "HalvesSwapperDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "HalvesSwapperDefaultInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "LabelDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "LabelDefaultInternalVariant",
+            "family": "signals_logic",
+            "configurable": true
+          }
+        ]
+      },
+      {
+        "group": "Lift1LayerVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "Lift1DownBackwardInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "Lift1DownForwardInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "Lift1DownLeftInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "Lift1DownLeftInternalVariantMirrored",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "Lift1UpBackwardInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "Lift1UpForwardInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "Lift1UpLeftInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "Lift1UpLeftInternalVariantMirrored",
+            "family": "belts_transport",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "Lift2LayerVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "Lift2DownBackwardInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "Lift2DownForwardInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "Lift2DownLeftInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "Lift2DownLeftInternalVariantMirrored",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "Lift2UpBackwardInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "Lift2UpForwardInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "Lift2UpLeftInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "Lift2UpLeftInternalVariantMirrored",
+            "family": "belts_transport",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "LogicGateAndVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "LogicGateAndInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "LogicGateCompareVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "LogicGateCompareInternalVariant",
+            "family": "signals_logic",
+            "configurable": true
+          },
+          {
+            "id": "LogicGateCompareInternalVariantMirrored",
+            "family": "signals_logic",
+            "configurable": true
+          }
+        ]
+      },
+      {
+        "group": "LogicGateIfVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "LogicGateIfInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          },
+          {
+            "id": "LogicGateIfInternalVariantMirrored",
+            "family": "signals_logic",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "LogicGateNotVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "LogicGateNotInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "LogicGateOrVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "LogicGateOrInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "LogicGateXOrVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "LogicGateXOrInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "Merger2To1Variant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "Merger2To1LInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "Merger2To1LInternalVariantMirrored",
+            "family": "belts_transport",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "Merger3To1Variant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "Merger3To1InternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "MergerTShapeVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "MergerTShapeInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "MixerDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "MixerDefaultInternalVariant",
+            "family": "fluids",
+            "configurable": false
+          },
+          {
+            "id": "MixerDefaultInternalVariantMirrored",
+            "family": "fluids",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "PainterDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "PainterDefaultInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          },
+          {
+            "id": "PainterDefaultInternalVariantMirrored",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "PinPusherDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "PinPusherDefaultInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "Pipe1LayerVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "PipeUpBackwardInternalVariant",
+            "family": "fluids",
+            "configurable": false
+          },
+          {
+            "id": "PipeUpForwardInternalVariant",
+            "family": "fluids",
+            "configurable": false
+          },
+          {
+            "id": "PipeUpLeftInternalVariant",
+            "family": "fluids",
+            "configurable": false
+          },
+          {
+            "id": "PipeUpLeftInternalVariantMirrored",
+            "family": "fluids",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "Pipe2LayerVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "Pipe2UpBackwardInternalVariant",
+            "family": "fluids",
+            "configurable": false
+          },
+          {
+            "id": "Pipe2UpForwardInternalVariant",
+            "family": "fluids",
+            "configurable": false
+          },
+          {
+            "id": "Pipe2UpLeftInternalVariant",
+            "family": "fluids",
+            "configurable": false
+          },
+          {
+            "id": "Pipe2UpLeftInternalVariantMirrored",
+            "family": "fluids",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "PipeDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "PipeForwardInternalVariant",
+            "family": "fluids",
+            "configurable": false
+          },
+          {
+            "id": "PipeLeftInternalVariant",
+            "family": "fluids",
+            "configurable": false
+          },
+          {
+            "id": "PipeLeftInternalVariantMirrored",
+            "family": "fluids",
+            "configurable": false
+          },
+          {
+            "id": "PipeLift",
+            "family": "fluids",
+            "configurable": false
+          },
+          {
+            "id": "PipeLiftInverter",
+            "family": "fluids",
+            "configurable": false
+          },
+          {
+            "id": "PipeUp",
+            "family": "fluids",
+            "configurable": false
+          },
+          {
+            "id": "PipeJunctionInternalVariant",
+            "family": "fluids",
+            "configurable": false
+          },
+          {
+            "id": "PipeCrossInternalVariant",
+            "family": "fluids",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "PipeGateDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "PipeGateDefaultInternalVariant",
+            "family": "fluids",
+            "configurable": false
+          },
+          {
+            "id": "PipeGateDefaultInternalVariantMirrored",
+            "family": "fluids",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "PumpDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "PumpDefaultInternalVariant",
+            "family": "fluids",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "RotatorHalfVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "RotatorHalfInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "RotatorOneQuadCCWVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "RotatorOneQuadCCWInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "RotatorOneQuadVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "RotatorOneQuadInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "SandboxFluidProducerDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "SandboxFluidProducerDefaultInternalVariant",
+            "family": "sandbox_sources",
+            "configurable": true
+          }
+        ]
+      },
+      {
+        "group": "SandboxItemProducerDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "SandboxItemProducerDefaultInternalVariant",
+            "family": "sandbox_sources",
+            "configurable": true
+          }
+        ]
+      },
+      {
+        "group": "Splitter1To2Variant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "Splitter1To2LInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "Splitter1To2LInternalVariantMirrored",
+            "family": "belts_transport",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "Splitter1To3Variant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "Splitter1To3InternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "SplitterTShapeVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "SplitterTShapeInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "StackerDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "StackerDefaultInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          },
+          {
+            "id": "StackerDefaultInternalVariantMirrored",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "StackerStraightVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "StackerStraightInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "TrashDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "TrashDefaultInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "VirtualAnalyzerDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "VirtualAnalyzerDefaultInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          },
+          {
+            "id": "VirtualAnalyzerDefaultInternalVariantMirrored",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "VirtualHalfCutterDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "VirtualHalfCutterDefaultInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "VirtualPainterDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "VirtualPainterDefaultInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          },
+          {
+            "id": "VirtualPainterDefaultInternalVariantMirrored",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "VirtualPinPusherDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "VirtualPinPusherDefaultInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "VirtualRotatorDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "VirtualRotatorDefaultInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "VirtualRotatorCCWVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "VirtualRotatorCCWInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "VirtualStackerDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "VirtualStackerDefaultInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          },
+          {
+            "id": "VirtualStackerDefaultInternalVariantMirrored",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "VirtualUnstackerDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "VirtualUnstackerDefaultInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          },
+          {
+            "id": "VirtualUnstackerDefaultInternalVariantMirrored",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "VirtualCrystalGeneratorDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "VirtualCrystalGeneratorDefaultInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          },
+          {
+            "id": "VirtualCrystalGeneratorDefaultInternalVariantMirrored",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "VirtualHalvesSwapperDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "VirtualHalvesSwapperDefaultInternalVariant",
+            "family": "shape_processing",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "WireBridgeVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "WireDefaultBridgeInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "WireDefaultVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "WireDefaultForwardInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          },
+          {
+            "id": "WireDefaultLeftInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          },
+          {
+            "id": "WireDefaultLeftInternalVariantMirrored",
+            "family": "signals_logic",
+            "configurable": false
+          },
+          {
+            "id": "WireDefaultJunctionInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          },
+          {
+            "id": "WireDefaultCrossInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          },
+          {
+            "id": "WireDefault1UpBackwardInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          },
+          {
+            "id": "WireDefault1UpForwardInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          },
+          {
+            "id": "WireDefault1UpLeftInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          },
+          {
+            "id": "WireDefault1UpLeftInternalVariantMirrored",
+            "family": "signals_logic",
+            "configurable": false
+          },
+          {
+            "id": "WireDefault2UpBackwardInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          },
+          {
+            "id": "WireDefault2UpForwardInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          },
+          {
+            "id": "WireDefault2UpLeftInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          },
+          {
+            "id": "WireDefault2UpLeftInternalVariantMirrored",
+            "family": "signals_logic",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "WireGlobalTransmitterReceiverVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "WireGlobalTransmitterReceiverInternalVariant",
+            "family": "signals_logic",
+            "configurable": true
+          }
+        ]
+      },
+      {
+        "group": "ControlledSignalTransmitterVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "ControlledSignalTransmitterInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          },
+          {
+            "id": "ControlledSignalTransmitterInternalVariantMirrored",
+            "family": "signals_logic",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "WireTransmitterReceiverVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "WireTransmitterReceiverInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "WireTransmitterSenderVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "WireTransmitterSenderInternalVariant",
+            "family": "signals_logic",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "SplitterOverflowVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "SplitterOverflowLInternalVariant",
+            "family": "belts_transport",
+            "configurable": false
+          },
+          {
+            "id": "SplitterOverflowLInternalVariantMirrored",
+            "family": "belts_transport",
+            "configurable": false
+          }
+        ]
+      },
+      {
+        "group": "ControlledSignalReceiverVariant",
+        "player_buildable": true,
+        "definitions": [
+          {
+            "id": "ControlledSignalReceiverInternalVariant",
+            "family": "signals_logic",
+            "configurable": true
+          },
+          {
+            "id": "ControlledSignalReceiverInternalVariantMirrored",
+            "family": "signals_logic",
+            "configurable": true
+          }
+        ]
+      }
+    ]
+  },
+  "whitebox": {
+    "scanned_feature_files": 736,
+    "tool_simulations": [
+      {
+        "name": "BeltFilterSimulation",
+        "base": "SplitterSimulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/BeltFilterSimulation.cs",
+        "line": 8
+      },
+      {
+        "name": "BeltLift1LayerSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/BeltLift1LayerSimulation.cs",
+        "line": 3
+      },
+      {
+        "name": "BeltLift2LayerSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/BeltLift2LayerSimulation.cs",
+        "line": 3
+      },
+      {
+        "name": "BeltPortReceiverDisabledSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/BeltPortReceiverDisabledSimulation.cs",
+        "line": 3
+      },
+      {
+        "name": "BeltPortSenderBlockedSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/BeltPortSenderBlockedSimulation.cs",
+        "line": 3
+      },
+      {
+        "name": "BeltPortSenderDiscardSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/BeltPortSenderDiscardSimulation.cs",
+        "line": 4
+      },
+      {
+        "name": "BeltPortSenderToHubSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/BeltPortSenderToHubSimulation.cs",
+        "line": 6
+      },
+      {
+        "name": "BeltPortTransferSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/BeltPortTransferSimulation.cs",
+        "line": 4
+      },
+      {
+        "name": "BeltReaderSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/BeltReaderSimulation.cs",
+        "line": 9
+      },
+      {
+        "name": "ButtonSimulation",
+        "base": "ISignalSimulation, ISimulation, IUpdatableSimulation",
+        "abstract": false,
+        "family": "signals_logic",
+        "source": "Game.Content/ButtonSimulation.cs",
+        "line": 9
+      },
+      {
+        "name": "ConstantSignalSimulation",
+        "base": "ISignalSimulation, ISimulation, IUpdatableSimulation",
+        "abstract": false,
+        "family": "signals_logic",
+        "source": "Game.Content/ConstantSignalSimulation.cs",
+        "line": 9
+      },
+      {
+        "name": "ControlledSignalReceiverSimulation",
+        "base": "ISignalSimulation, ISimulation, IUpdatableSimulation",
+        "abstract": false,
+        "family": "signals_logic",
+        "source": "Game.Content/Game/Content/AtomicBuildings/WireGlobalTransmitters/Receiver/ControlledSignalReceiverSimulation.cs",
+        "line": 11
+      },
+      {
+        "name": "ControlledSignalTransmitterSimulation",
+        "base": "ISignalSimulation, ISimulation, IUpdatableSimulation",
+        "abstract": false,
+        "family": "signals_logic",
+        "source": "Game.Content/ControlledSignalTransmitterSimulation.cs",
+        "line": 9
+      },
+      {
+        "name": "ConverterHubProducerSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "shape_processing",
+        "source": "Game.Content/ConverterHubProducerSimulation.cs",
+        "line": 4
+      },
+      {
+        "name": "ConverterSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "shape_processing",
+        "source": "Game.Content/Game/Content/AtomicIslands/Converters/ConverterSimulation.cs",
+        "line": 8
+      },
+      {
+        "name": "ConveyorPathSimulation",
+        "base": "IUpdatableSimulation, ISimulation, IItemSimulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/Game/Content/BuildingPath/Simulation/ConveyorPathSimulation.cs",
+        "line": 5
+      },
+      {
+        "name": "ConveyorSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/Game/Content/BuildingPath/Simulation/ConveyorSimulation.cs",
+        "line": 5
+      },
+      {
+        "name": "CrystalGeneratorSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "shape_processing",
+        "source": "Game.Content/CrystalGeneratorSimulation.cs",
+        "line": 6
+      },
+      {
+        "name": "DisplaySimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "signals_logic",
+        "source": "Game.Content/DisplaySimulation.cs",
+        "line": 8
+      },
+      {
+        "name": "FluidPortBlockedSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "fluids",
+        "source": "Game.Content/FluidPortBlockedSimulation.cs",
+        "line": 4
+      },
+      {
+        "name": "FluidPortDiscardSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "fluids",
+        "source": "Game.Content/FluidPortDiscardSimulation.cs",
+        "line": 4
+      },
+      {
+        "name": "FluidPortReceiverDisabledSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "fluids",
+        "source": "Game.Content/FluidPortReceiverDisabledSimulation.cs",
+        "line": 4
+      },
+      {
+        "name": "FluidPortTransferSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "fluids",
+        "source": "Game.Content/FluidPortTransferSimulation.cs",
+        "line": 4
+      },
+      {
+        "name": "FluidProducerSimulation",
+        "base": "IUpdatableSimulation, ISimulation, IFluidSimulation, IFluidProvider",
+        "abstract": false,
+        "family": "sandbox_sources",
+        "source": "Game.Content/FluidProducerSimulation.cs",
+        "line": 7
+      },
+      {
+        "name": "FluidStorageSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "fluids",
+        "source": "Game.Content/FluidStorageSimulation.cs",
+        "line": 4
+      },
+      {
+        "name": "FullCutterSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "shape_processing",
+        "source": "Game.Content/FullCutterSimulation.cs",
+        "line": 3
+      },
+      {
+        "name": "GlobalSignalReceiverSimulation",
+        "base": "ISignalSimulation, ISimulation, IUpdatableSimulation",
+        "abstract": false,
+        "family": "signals_logic",
+        "source": "Game.Content/GlobalSignalReceiverSimulation.cs",
+        "line": 10
+      },
+      {
+        "name": "HalfCutterSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "shape_processing",
+        "source": "Game.Content/HalfCutterSimulation.cs",
+        "line": 3
+      },
+      {
+        "name": "HalvesSwapperSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "shape_processing",
+        "source": "Game.Content/HalvesSwapperSimulation.cs",
+        "line": 3
+      },
+      {
+        "name": "ItemProducerSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "sandbox_sources",
+        "source": "Game.Content/ItemProducerSimulation.cs",
+        "line": 5
+      },
+      {
+        "name": "LabelSimulation",
+        "base": "ISimulation",
+        "abstract": false,
+        "family": "signals_logic",
+        "source": "Game.Content/LabelSimulation.cs",
+        "line": 3
+      },
+      {
+        "name": "LogicGate2In1OutSimulation",
+        "base": "Simulation",
+        "abstract": true,
+        "family": "signals_logic",
+        "source": "Game.Content/LogicGate2In1OutSimulation.cs",
+        "line": 8
+      },
+      {
+        "name": "LogicGateAndSimulation",
+        "base": "LogicGate2In1OutSimulation",
+        "abstract": false,
+        "family": "signals_logic",
+        "source": "Game.Content/LogicGateAndSimulation.cs",
+        "line": 3
+      },
+      {
+        "name": "LogicGateCompareSimulation",
+        "base": "ISignalSimulation, ISimulation, IUpdatableSimulation",
+        "abstract": false,
+        "family": "signals_logic",
+        "source": "Game.Content/LogicGateCompareSimulation.cs",
+        "line": 9
+      },
+      {
+        "name": "LogicGateIfSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "signals_logic",
+        "source": "Game.Content/LogicGateIfSimulation.cs",
+        "line": 8
+      },
+      {
+        "name": "LogicGateNotSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "signals_logic",
+        "source": "Game.Content/LogicGateNotSimulation.cs",
+        "line": 8
+      },
+      {
+        "name": "LogicGateOrSimulation",
+        "base": "LogicGate2In1OutSimulation",
+        "abstract": false,
+        "family": "signals_logic",
+        "source": "Game.Content/LogicGateOrSimulation.cs",
+        "line": 3
+      },
+      {
+        "name": "LogicGateXOrSimulation",
+        "base": "LogicGate2In1OutSimulation",
+        "abstract": false,
+        "family": "signals_logic",
+        "source": "Game.Content/LogicGateXOrSimulation.cs",
+        "line": 3
+      },
+      {
+        "name": "MergerSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/MergerSimulation.cs",
+        "line": 4
+      },
+      {
+        "name": "MixerSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "fluids",
+        "source": "Game.Content/MixerSimulation.cs",
+        "line": 6
+      },
+      {
+        "name": "OverflowSplitterSimulation",
+        "base": "SplitterSimulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/Game/Content/AtomicBuildings/Splitters/OverflowSplitterSimulation.cs",
+        "line": 5
+      },
+      {
+        "name": "PainterSimulation",
+        "base": "Simulation",
+        "abstract": true,
+        "family": "shape_processing",
+        "source": "Game.Content/PainterSimulation.cs",
+        "line": 4
+      },
+      {
+        "name": "PathMergerSimulation",
+        "base": "IItemSimulation, ISimulation, IUpdatableSimulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/Game/Content/AtomicIslands/Mergers/PathMergerSimulation.cs",
+        "line": 8
+      },
+      {
+        "name": "PathSplitterSimulation",
+        "base": "IItemSimulation, ISimulation, IUpdatableSimulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/Game/Content/AtomicIslands/Splitter/PathSplitterSimulation.cs",
+        "line": 8
+      },
+      {
+        "name": "PinPusherSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "shape_processing",
+        "source": "Game.Content/PinPusherSimulation.cs",
+        "line": 5
+      },
+      {
+        "name": "PipeGateSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "fluids",
+        "source": "Game.Content/PipeGateSimulation.cs",
+        "line": 9
+      },
+      {
+        "name": "RotatorSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "shape_processing",
+        "source": "Game.Content/RotatorSimulation.cs",
+        "line": 3
+      },
+      {
+        "name": "SignalPortBlockedSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "signals_logic",
+        "source": "Game.Content/SignalPortBlockedSimulation.cs",
+        "line": 6
+      },
+      {
+        "name": "SignalPortReceiverDisabledSimulation",
+        "base": "ISignalSimulation, ISimulation, ISimulationComposedWithSignalPortReceiver",
+        "abstract": false,
+        "family": "signals_logic",
+        "source": "Game.Content/SignalPortReceiverDisabledSimulation.cs",
+        "line": 6
+      },
+      {
+        "name": "SignalPortTransferSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "signals_logic",
+        "source": "Game.Content/SignalPortTransferSimulation.cs",
+        "line": 7
+      },
+      {
+        "name": "SignalSimulation",
+        "base": "",
+        "abstract": false,
+        "family": "signals_logic",
+        "source": "Game.Content.Features/Game/Content/Features/Signals/Simulation/SignalSimulation.cs",
+        "line": 5
+      },
+      {
+        "name": "SpaceBeltPortReceiverSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/SpaceBeltPortReceiverSimulation.cs",
+        "line": 5
+      },
+      {
+        "name": "SpaceBeltPortSenderSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/SpaceBeltPortSenderSimulation.cs",
+        "line": 5
+      },
+      {
+        "name": "SpaceConverterHubSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "shape_processing",
+        "source": "Game.Content/Game/Content/AtomicIslands/ConvertorHub/SpaceConverterHubSimulation.cs",
+        "line": 8
+      },
+      {
+        "name": "SpaceConverterSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "shape_processing",
+        "source": "Game.Content/Game/Content/AtomicIslands/Converters/SpaceConverterSimulation.cs",
+        "line": 9
+      },
+      {
+        "name": "SpaceConveyorSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/Game/Content/AtomicIslands/Conveyors/SpaceConveyorSimulation.cs",
+        "line": 7
+      },
+      {
+        "name": "SpaceFluidPortReceiverSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "fluids",
+        "source": "Game.Content/SpaceFluidPortReceiverSimulation.cs",
+        "line": 5
+      },
+      {
+        "name": "SpaceFluidPortSenderSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "fluids",
+        "source": "Game.Content/SpaceFluidPortSenderSimulation.cs",
+        "line": 5
+      },
+      {
+        "name": "SpaceMergerSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/Game/Content/AtomicIslands/Mergers/SpaceMergerSimulation.cs",
+        "line": 7
+      },
+      {
+        "name": "SpaceResearchStationSimulation",
+        "base": "IItemBundleSimulation, ISimulation, IUpdatableSimulation",
+        "abstract": false,
+        "family": "trains_space",
+        "source": "Game.Content/Game/Content/AtomicIslands/ResearchStation/SpaceResearchStationSimulation.cs",
+        "line": 9
+      },
+      {
+        "name": "SpaceSplitterSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/Game/Content/AtomicIslands/Splitter/SpaceSplitterSimulation.cs",
+        "line": 6
+      },
+      {
+        "name": "SpaceTrashSimulation",
+        "base": "IItemBundleSimulation, ISimulation, IUpdatableSimulation, IItemReceiverBundle, IItemReceiver",
+        "abstract": false,
+        "family": "shape_processing",
+        "source": "Game.Content/Game/Content/AtomicIslands/ResearchStation/SpaceTrashSimulation.cs",
+        "line": 9
+      },
+      {
+        "name": "Splitter1To2Simulation",
+        "base": "SplitterSimulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/Splitter1To2Simulation.cs",
+        "line": 3
+      },
+      {
+        "name": "Splitter1To3Simulation",
+        "base": "SplitterSimulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/Splitter1To3Simulation.cs",
+        "line": 3
+      },
+      {
+        "name": "SplitterSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/SplitterSimulation.cs",
+        "line": 4
+      },
+      {
+        "name": "SplitterTShapeSimulation",
+        "base": "SplitterSimulation",
+        "abstract": false,
+        "family": "belts_transport",
+        "source": "Game.Content/SplitterTShapeSimulation.cs",
+        "line": 3
+      },
+      {
+        "name": "StackerSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "shape_processing",
+        "source": "Game.Content/StackerSimulation.cs",
+        "line": 4
+      },
+      {
+        "name": "TopmostPainterSimulation",
+        "base": "PainterSimulation",
+        "abstract": false,
+        "family": "shape_processing",
+        "source": "Game.Content/TopmostPainterSimulation.cs",
+        "line": 1
+      },
+      {
+        "name": "TrainCargoLoaderSimulation",
+        "base": "ICargoExchanger",
+        "abstract": false,
+        "family": "trains_space",
+        "source": "Game.Content/TrainCargoLoaderSimulation.cs",
+        "line": 9
+      },
+      {
+        "name": "TrainCargoTransferrerSimulation",
+        "base": "IUpdatableSimulation, ISimulation, ICargoTransferrer",
+        "abstract": false,
+        "family": "trains_space",
+        "source": "Game.Content/TrainCargoTransferrerSimulation.cs",
+        "line": 8
+      },
+      {
+        "name": "TrainCargoUnloaderSimulation",
+        "base": "ICargoExchanger",
+        "abstract": false,
+        "family": "trains_space",
+        "source": "Game.Content/TrainCargoUnloaderSimulation.cs",
+        "line": 12
+      },
+      {
+        "name": "TrainsSimulation",
+        "base": "ITrainLifetimeController, IUpdatableSimulation, ISimulation, IDisposable",
+        "abstract": false,
+        "family": "trains_space",
+        "source": "Game.Content/Game/Core/Trains/TrainsSimulation.cs",
+        "line": 19
+      },
+      {
+        "name": "TrashSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "shape_processing",
+        "source": "Game.Content/TrashSimulation.cs",
+        "line": 4
+      },
+      {
+        "name": "Virtual1In1OutSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "shape_processing",
+        "source": "Game.Content/Virtual1In1OutSimulation.cs",
+        "line": 10
+      },
+      {
+        "name": "Virtual1In2OutSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "shape_processing",
+        "source": "Game.Content/Virtual1In2OutSimulation.cs",
+        "line": 10
+      },
+      {
+        "name": "Virtual2In1OutSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "shape_processing",
+        "source": "Game.Content/Virtual2In1OutSimulation.cs",
+        "line": 10
+      },
+      {
+        "name": "Virtual2In2OutSimulation",
+        "base": "Simulation",
+        "abstract": false,
+        "family": "shape_processing",
+        "source": "Game.Content/Virtual2In2OutSimulation.cs",
+        "line": 10
+      }
+    ],
+    "tool_simulation_count": 77,
+    "families": {
+      "belts_transport": {
+        "count": 24,
+        "types": [
+          "BeltFilterSimulation",
+          "BeltLift1LayerSimulation",
+          "BeltLift2LayerSimulation",
+          "BeltPortReceiverDisabledSimulation",
+          "BeltPortSenderBlockedSimulation",
+          "BeltPortSenderDiscardSimulation",
+          "BeltPortSenderToHubSimulation",
+          "BeltPortTransferSimulation",
+          "BeltReaderSimulation",
+          "ConveyorPathSimulation",
+          "ConveyorSimulation",
+          "MergerSimulation",
+          "OverflowSplitterSimulation",
+          "PathMergerSimulation",
+          "PathSplitterSimulation",
+          "SpaceBeltPortReceiverSimulation",
+          "SpaceBeltPortSenderSimulation",
+          "SpaceConveyorSimulation",
+          "SpaceMergerSimulation",
+          "SpaceSplitterSimulation",
+          "Splitter1To2Simulation",
+          "Splitter1To3Simulation",
+          "SplitterSimulation",
+          "SplitterTShapeSimulation"
+        ]
+      },
+      "fluids": {
+        "count": 9,
+        "types": [
+          "FluidPortBlockedSimulation",
+          "FluidPortDiscardSimulation",
+          "FluidPortReceiverDisabledSimulation",
+          "FluidPortTransferSimulation",
+          "FluidStorageSimulation",
+          "MixerSimulation",
+          "PipeGateSimulation",
+          "SpaceFluidPortReceiverSimulation",
+          "SpaceFluidPortSenderSimulation"
+        ]
+      },
+      "sandbox_sources": {
+        "count": 2,
+        "types": [
+          "FluidProducerSimulation",
+          "ItemProducerSimulation"
+        ]
+      },
+      "shape_processing": {
+        "count": 19,
+        "types": [
+          "ConverterHubProducerSimulation",
+          "ConverterSimulation",
+          "CrystalGeneratorSimulation",
+          "FullCutterSimulation",
+          "HalfCutterSimulation",
+          "HalvesSwapperSimulation",
+          "PainterSimulation",
+          "PinPusherSimulation",
+          "RotatorSimulation",
+          "SpaceConverterHubSimulation",
+          "SpaceConverterSimulation",
+          "SpaceTrashSimulation",
+          "StackerSimulation",
+          "TopmostPainterSimulation",
+          "TrashSimulation",
+          "Virtual1In1OutSimulation",
+          "Virtual1In2OutSimulation",
+          "Virtual2In1OutSimulation",
+          "Virtual2In2OutSimulation"
+        ]
+      },
+      "signals_logic": {
+        "count": 18,
+        "types": [
+          "ButtonSimulation",
+          "ConstantSignalSimulation",
+          "ControlledSignalReceiverSimulation",
+          "ControlledSignalTransmitterSimulation",
+          "DisplaySimulation",
+          "GlobalSignalReceiverSimulation",
+          "LabelSimulation",
+          "LogicGate2In1OutSimulation",
+          "LogicGateAndSimulation",
+          "LogicGateCompareSimulation",
+          "LogicGateIfSimulation",
+          "LogicGateNotSimulation",
+          "LogicGateOrSimulation",
+          "LogicGateXOrSimulation",
+          "SignalPortBlockedSimulation",
+          "SignalPortReceiverDisabledSimulation",
+          "SignalPortTransferSimulation",
+          "SignalSimulation"
+        ]
+      },
+      "trains_space": {
+        "count": 5,
+        "types": [
+          "SpaceResearchStationSimulation",
+          "TrainCargoLoaderSimulation",
+          "TrainCargoTransferrerSimulation",
+          "TrainCargoUnloaderSimulation",
+          "TrainsSimulation"
+        ]
+      }
+    },
+    "locations_sha256": "b14cfb5ad4c9095f396c6cc6c70ff03e7edc84d06a9dca07f973f65e7f87108d"
+  },
+  "mcp": {
+    "server_version": "0.0.8",
+    "tool_count": 51,
+    "tools": [
+      "analyze_shape",
+      "audit_game_tools",
+      "build_path",
+      "capture_screenshot",
+      "check_connections",
+      "delete_buildings",
+      "delete_islands",
+      "export_design",
+      "find_game_tools",
+      "get_building_catalog",
+      "get_building_info",
+      "get_design",
+      "get_extraction_spots",
+      "get_game_state",
+      "get_goals",
+      "get_hub_slots",
+      "get_island_catalog",
+      "get_island_info",
+      "get_island_tiles",
+      "get_resources",
+      "get_shape_legend",
+      "inspect_controlled_signal_receiver",
+      "inspect_display",
+      "inspect_tile",
+      "list_buildings",
+      "list_designs",
+      "measure_throughput",
+      "place_buildings",
+      "place_design",
+      "place_islands",
+      "plan_bus",
+      "plan_cutter",
+      "plan_extractor_connection",
+      "plan_goal_recipes",
+      "plan_machine_connection",
+      "plan_merge",
+      "plan_overpass",
+      "plan_parallel_line",
+      "plan_shape_recipe",
+      "plan_split",
+      "probe_flow",
+      "query_shape_recipe",
+      "redo",
+      "render_map",
+      "save_game",
+      "set_ai_paused",
+      "set_camera",
+      "set_simulation_speed",
+      "shapez2_status",
+      "trace_flow",
+      "undo"
+    ]
+  },
+  "coverage": {
+    "belts_transport": {
+      "label": "传送带/升降/合流/分流/空间带",
+      "whitebox_types": 24,
+      "runtime_definitions": [
+        "BeltDefaultForwardInternalVariant",
+        "BeltDefaultLeftInternalVariant",
+        "BeltDefaultLeftInternalVariantMirrored",
+        "BeltFilterDefaultInternalVariant",
+        "BeltFilterDefaultInternalVariantMirrored",
+        "BeltPortReceiverInternalVariant",
+        "BeltPortSenderInternalVariant",
+        "BeltReaderDefaultInternalVariant",
+        "BeltReaderDefaultInternalVariantMirrored",
+        "Lift1DownBackwardInternalVariant",
+        "Lift1DownForwardInternalVariant",
+        "Lift1DownLeftInternalVariant",
+        "Lift1DownLeftInternalVariantMirrored",
+        "Lift1UpBackwardInternalVariant",
+        "Lift1UpForwardInternalVariant",
+        "Lift1UpLeftInternalVariant",
+        "Lift1UpLeftInternalVariantMirrored",
+        "Lift2DownBackwardInternalVariant",
+        "Lift2DownForwardInternalVariant",
+        "Lift2DownLeftInternalVariant",
+        "Lift2DownLeftInternalVariantMirrored",
+        "Lift2UpBackwardInternalVariant",
+        "Lift2UpForwardInternalVariant",
+        "Lift2UpLeftInternalVariant",
+        "Lift2UpLeftInternalVariantMirrored",
+        "Merger2To1LInternalVariant",
+        "Merger2To1LInternalVariantMirrored",
+        "Merger3To1InternalVariant",
+        "MergerTShapeInternalVariant",
+        "Splitter1To2LInternalVariant",
+        "Splitter1To2LInternalVariantMirrored",
+        "Splitter1To3InternalVariant",
+        "SplitterOverflowLInternalVariant",
+        "SplitterOverflowLInternalVariantMirrored",
+        "SplitterTShapeInternalVariant"
+      ],
+      "runtime_definition_count": 35,
+      "coverage_level": "dedicated_geometry_planners+generic",
+      "mcp_tools": [
+        "build_path",
+        "plan_bus",
+        "plan_merge",
+        "plan_split",
+        "plan_parallel_line",
+        "plan_overpass",
+        "place_design",
+        "place_buildings",
+        "delete_buildings",
+        "get_building_info",
+        "check_connections",
+        "trace_flow",
+        "probe_flow",
+        "measure_throughput",
+        "render_map"
+      ],
+      "adapted": true,
+      "gaps": [
+        "没有 BeltFilter/BeltReader/OverflowSplitter 的专用规则配置或吞吐模型；仅通用铺设与连接审计。",
+        "plan_bus/merge/split/parallel_line 生成的是开口总线片段，必须用 orphan_count 检查首尾后再接机器。"
+      ]
+    },
+    "extraction_storage": {
+      "label": "采掘与产物缓存",
+      "whitebox_types": 0,
+      "runtime_definitions": [
+        "ExtractorDefaultInternalVariant"
+      ],
+      "runtime_definition_count": 1,
+      "coverage_level": "dedicated_recipe_route_or_readback+generic",
+      "mcp_tools": [
+        "plan_extractor_connection",
+        "plan_machine_connection",
+        "plan_shape_recipe",
+        "plan_goal_recipes",
+        "get_resources",
+        "get_extraction_spots",
+        "get_island_info",
+        "get_hub_slots",
+        "place_buildings",
+        "delete_buildings",
+        "get_building_info",
+        "check_connections",
+        "probe_flow",
+        "measure_throughput"
+      ],
+      "adapted": true,
+      "gaps": [
+        "已支持提取器到单条下游的定向布线及形状目标配方，但资源范围查询不等于落点一定生产。",
+        "没有多矿点配额与采掘速率求解；完整目标的机器和流体配套须另行规划与实机核验。"
+      ]
+    },
+    "fluids": {
+      "label": "泵/管道/流体存储/混合/空间流体端口",
+      "whitebox_types": 9,
+      "runtime_definitions": [
+        "FluidPortReceiverInternalVariant",
+        "FluidPortSenderInternalVariant",
+        "FluidStorageDefaultInternalVariant",
+        "FluidStorageDefaultInternalVariantMirrored",
+        "MixerDefaultInternalVariant",
+        "MixerDefaultInternalVariantMirrored",
+        "Pipe2UpBackwardInternalVariant",
+        "Pipe2UpForwardInternalVariant",
+        "Pipe2UpLeftInternalVariant",
+        "Pipe2UpLeftInternalVariantMirrored",
+        "PipeCrossInternalVariant",
+        "PipeForwardInternalVariant",
+        "PipeGateDefaultInternalVariant",
+        "PipeGateDefaultInternalVariantMirrored",
+        "PipeJunctionInternalVariant",
+        "PipeLeftInternalVariant",
+        "PipeLeftInternalVariantMirrored",
+        "PipeLift",
+        "PipeLiftInverter",
+        "PipeUp",
+        "PipeUpBackwardInternalVariant",
+        "PipeUpForwardInternalVariant",
+        "PipeUpLeftInternalVariant",
+        "PipeUpLeftInternalVariantMirrored",
+        "PumpDefaultInternalVariant"
+      ],
+      "runtime_definition_count": 25,
+      "coverage_level": "dedicated_geometry_planners+generic",
+      "mcp_tools": [
+        "build_path",
+        "plan_overpass",
+        "place_design",
+        "place_buildings",
+        "delete_buildings",
+        "get_building_info",
+        "check_connections",
+        "probe_flow",
+        "measure_throughput",
+        "render_map"
+      ],
+      "adapted": true,
+      "gaps": [
+        "build_path 只生成开口管段；泵/混合器/阀门/存储的流体类型与阈值配置尚无专用 MCP 配置工具。",
+        "空间管端口的 Hub 邻接映射尚未由通用规划器自动推导。"
+      ]
+    },
+    "other": {
+      "label": "其他/未归类（保留人工复核）",
+      "whitebox_types": 0,
+      "runtime_definitions": [],
+      "runtime_definition_count": 0,
+      "coverage_level": "generic_only",
+      "mcp_tools": [
+        "get_building_catalog",
+        "get_building_info",
+        "place_buildings",
+        "delete_buildings",
+        "check_connections",
+        "probe_flow"
+      ],
+      "adapted": true,
+      "gaps": [
+        "尚未归类，必须人工白盒复核或在映射表中登记。"
+      ]
+    },
+    "sandbox_sources": {
+      "label": "沙箱生产源",
+      "whitebox_types": 2,
+      "runtime_definitions": [
+        "SandboxFluidProducerDefaultInternalVariant",
+        "SandboxItemProducerDefaultInternalVariant"
+      ],
+      "runtime_definition_count": 2,
+      "coverage_level": "generic_only",
+      "mcp_tools": [
+        "place_buildings",
+        "delete_buildings",
+        "get_building_info",
+        "probe_flow"
+      ],
+      "adapted": true,
+      "gaps": [
+        "仅通用放置；没有专用生产源配置/验证。",
+        "沙箱源不是正常通关产能证据。"
+      ]
+    },
+    "shape_processing": {
+      "label": "形状加工/切割/旋转/堆叠/虚拟机",
+      "whitebox_types": 19,
+      "runtime_definitions": [
+        "CrystalGeneratorDefaultInternalVariant",
+        "CrystalGeneratorDefaultInternalVariantMirrored",
+        "CutterDefaultInternalVariant",
+        "CutterDefaultInternalVariantMirrored",
+        "CutterHalfInternalVariant",
+        "HalvesSwapperDefaultInternalVariant",
+        "PainterDefaultInternalVariant",
+        "PainterDefaultInternalVariantMirrored",
+        "PinPusherDefaultInternalVariant",
+        "RotatorHalfInternalVariant",
+        "RotatorOneQuadCCWInternalVariant",
+        "RotatorOneQuadInternalVariant",
+        "StackerDefaultInternalVariant",
+        "StackerDefaultInternalVariantMirrored",
+        "StackerStraightInternalVariant",
+        "TrashDefaultInternalVariant",
+        "VirtualAnalyzerDefaultInternalVariant",
+        "VirtualAnalyzerDefaultInternalVariantMirrored",
+        "VirtualCrystalGeneratorDefaultInternalVariant",
+        "VirtualCrystalGeneratorDefaultInternalVariantMirrored",
+        "VirtualHalfCutterDefaultInternalVariant",
+        "VirtualHalvesSwapperDefaultInternalVariant",
+        "VirtualPainterDefaultInternalVariant",
+        "VirtualPainterDefaultInternalVariantMirrored",
+        "VirtualPinPusherDefaultInternalVariant",
+        "VirtualRotatorCCWInternalVariant",
+        "VirtualRotatorDefaultInternalVariant",
+        "VirtualStackerDefaultInternalVariant",
+        "VirtualStackerDefaultInternalVariantMirrored",
+        "VirtualUnstackerDefaultInternalVariant",
+        "VirtualUnstackerDefaultInternalVariantMirrored"
+      ],
+      "runtime_definition_count": 31,
+      "coverage_level": "dedicated_recipe_route_or_readback+generic",
+      "mcp_tools": [
+        "query_shape_recipe",
+        "plan_shape_recipe",
+        "plan_goal_recipes",
+        "plan_cutter",
+        "plan_machine_connection",
+        "plan_extractor_connection",
+        "place_design",
+        "place_buildings",
+        "delete_buildings",
+        "get_building_info",
+        "get_shape_legend",
+        "analyze_shape",
+        "check_connections",
+        "trace_flow",
+        "probe_flow",
+        "measure_throughput",
+        "render_map"
+      ],
+      "adapted": true,
+      "gaps": [
+        "recipe planner 只解一层或两层、有限步数/状态；语义是抽象步骤，不是自动搭建整厂。",
+        "切割实机观测针对当前矿料的单路供料；混合象限、堵带、全转速吞吐没有求解保证。",
+        "涂色模型仅支持均匀单层；Stacker/其他多处变体仍只有通用操作，不能把模型成功当作运行正确。"
+      ]
+    },
+    "signals_logic": {
+      "label": "线网/逻辑门/显示/控制信号",
+      "whitebox_types": 18,
+      "runtime_definitions": [
+        "ButtonDefaultInternalVariant",
+        "ConstantSignalDefaultInternalVariant",
+        "ControlledSignalReceiverInternalVariant",
+        "ControlledSignalReceiverInternalVariantMirrored",
+        "ControlledSignalTransmitterInternalVariant",
+        "ControlledSignalTransmitterInternalVariantMirrored",
+        "Display2x2InternalVariant",
+        "Display2x2InternalVariantMirrored",
+        "Display3x3InternalVariant",
+        "Display3x3InternalVariantMirrored",
+        "DisplayDefaultInternalVariant",
+        "LabelDefaultInternalVariant",
+        "LogicGateAndInternalVariant",
+        "LogicGateCompareInternalVariant",
+        "LogicGateCompareInternalVariantMirrored",
+        "LogicGateIfInternalVariant",
+        "LogicGateIfInternalVariantMirrored",
+        "LogicGateNotInternalVariant",
+        "LogicGateOrInternalVariant",
+        "LogicGateXOrInternalVariant",
+        "WireDefault1UpBackwardInternalVariant",
+        "WireDefault1UpForwardInternalVariant",
+        "WireDefault1UpLeftInternalVariant",
+        "WireDefault1UpLeftInternalVariantMirrored",
+        "WireDefault2UpBackwardInternalVariant",
+        "WireDefault2UpForwardInternalVariant",
+        "WireDefault2UpLeftInternalVariant",
+        "WireDefault2UpLeftInternalVariantMirrored",
+        "WireDefaultBridgeInternalVariant",
+        "WireDefaultCrossInternalVariant",
+        "WireDefaultForwardInternalVariant",
+        "WireDefaultJunctionInternalVariant",
+        "WireDefaultLeftInternalVariant",
+        "WireDefaultLeftInternalVariantMirrored",
+        "WireGlobalTransmitterReceiverInternalVariant",
+        "WireTransmitterReceiverInternalVariant",
+        "WireTransmitterSenderInternalVariant"
+      ],
+      "runtime_definition_count": 37,
+      "coverage_level": "dedicated_recipe_route_or_readback+generic",
+      "mcp_tools": [
+        "inspect_display",
+        "inspect_controlled_signal_receiver",
+        "place_design",
+        "place_buildings",
+        "delete_buildings",
+        "get_building_info",
+        "check_connections",
+        "probe_flow",
+        "render_map"
+      ],
+      "adapted": true,
+      "gaps": [
+        "DisplayDefault 与受控接收器普通/镜像仅有窄只读回读；没有信号/频道写入、逻辑门求值或自动线网规划。",
+        "受控接收器旧 ChannelId 不由该模拟读取；不要将配置回显误当作控制通道写入。",
+        "其他显示器与信号发送/接收器仍仅有通用放置与连接几何。"
+      ]
+    },
+    "trains_space": {
+      "label": "列车/轨道与空间运输",
+      "whitebox_types": 5,
+      "runtime_definitions": [],
+      "runtime_definition_count": 0,
+      "coverage_level": "generic_only",
+      "mcp_tools": [
+        "get_island_catalog",
+        "get_island_info",
+        "get_island_tiles",
+        "place_islands",
+        "delete_islands",
+        "probe_flow",
+        "place_buildings",
+        "check_connections"
+      ],
+      "adapted": true,
+      "gaps": [
+        "白盒存在列车/轨道/站台仿真，但当前 catalog 快照没有对应建筑定义；尚无列车调度、装卸配置或轨道规划器。"
+      ]
+    }
+  },
+  "gaps": {
+    "unclassified_runtime_definitions": [],
+    "configurable_definitions_without_typed_config_tool": [
+      "ButtonDefaultInternalVariant",
+      "ConstantSignalDefaultInternalVariant",
+      "ControlledSignalReceiverInternalVariant",
+      "ControlledSignalReceiverInternalVariantMirrored",
+      "LabelDefaultInternalVariant",
+      "LogicGateCompareInternalVariant",
+      "LogicGateCompareInternalVariantMirrored",
+      "SandboxFluidProducerDefaultInternalVariant",
+      "SandboxItemProducerDefaultInternalVariant",
+      "WireGlobalTransmitterReceiverInternalVariant"
+    ],
+    "generic_only_families": [
+      "other",
+      "sandbox_sources",
+      "trains_space"
+    ],
+    "unadapted_families": []
+  },
+  "summary": {
+    "whitebox_tool_simulations": 77,
+    "runtime_groups": 67,
+    "runtime_definitions": 131,
+    "mcp_tools": 51,
+    "families": 8,
+    "unclassified_runtime": 0
+  }
+}
