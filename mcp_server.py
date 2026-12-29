@@ -31,9 +31,12 @@ import game_capabilities
 import shape_recipes
 import machine_routes
 import signal_devices
+import acceleration
+import route_engine
+import factory
 
 SERVER_NAME = "shapez2-ai"
-SERVER_VERSION = "0.0.8"
+SERVER_VERSION = "0.0.9"
 RELEASE_VERSION = "0.0.1"
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 BRIDGE_URL = os.environ.get("SHAPEZ2_BRIDGE_URL", "http://127.0.0.1:8765").rstrip("/")
@@ -384,6 +387,18 @@ TOOLS: List[Dict[str, Any]] = [
         },
     ),
     _tool(
+        "set_acceleration",
+        "Automatic/manual simulation acceleration overlay. HUD arrow cycles 》 (2x), 》》 (5x), 》》》 (10x); when off, the dim single arrow is an idle cue and a click starts at 2x. "
+        "mode=auto (default) lets the AI pick a tier from workload and live map size; use workload=production while "
+        "waiting for lines/hub goals, build or diagnose for construction checks, and measure/inspect to turn acceleration "
+        "off so throughput readings match baseline speed. mode=off restores the player's original speed; mode=status only "
+        "reads state; explicit 2x/5x/10x overrides auto. Never unpauses a paused game.",
+        {
+            "mode": {"type": "string", "enum": ["auto", "off", "status", "2x", "5x", "10x"], "description": "Default auto."},
+            "workload": {"type": "string", "enum": ["production", "build", "measure", "inspect", "diagnose"], "description": "Workload hint used by mode=auto (default production)."},
+        },
+    ),
+    _tool(
         "set_camera",
         "Move/zoom/rotate the game camera. Give x+y together (global tile coordinates to center on) and/or zoom "
         "(clamped 10..4000), rotation (degrees), building_layer, island_layer. View-only: allowed while AI is paused. "
@@ -695,6 +710,61 @@ TOOLS: List[Dict[str, Any]] = [
         },
     ),
     _tool(
+        "plan_line_array",
+        "Parallel factory deployment in ONE call: treat an already planned/validated production line (machine items plus any "
+        "belts in one blueprint) as a template and clone it along lattice offsets into a preflighted batch. Decide the line "
+        "count from resource/IO demand via demand + capacity_per_line (count = ceil(demand / capacity_per_line)), or pass "
+        "count with step=[dx,dy] for evenly pitched copies, or explicit offsets. Returns every expanded item with copy index. "
+        "dry_run defaults to true; false live-preflights against occupied terrain/exits and deploys the whole batch with one "
+        "place_buildings. On conflicts nothing is placed. Cloning geometry does not synthesize missing IO/recipe connections: "
+        "include complete self-contained source-to-sink lines in items. Use cleanup_orphans or adjust_lines to retire old lines.",
+        {
+            "items": {"type": "array", "description": "Base line blueprint: [{definition,x,y,z?,rotation?}]. Must be self-contained and not overlap its own copies.",
+                      "items": {"type": "object", "properties": {"definition": {"type": "string"}, "x": {"type": "integer"}, "y": {"type": "integer"}, "z": {"type": "integer"}, "rotation": {"type": "integer", "enum": [0, 1, 2, 3]}}, "required": ["definition", "x", "y"]}},
+            "count": {"type": "integer", "description": "Copies, 1..64. Optional if demand + capacity_per_line given."},
+            "demand": {"type": "number", "description": "Required rate; count = ceil(demand/capacity_per_line)."},
+            "capacity_per_line": {"type": "number", "description": "Measured or nominal rate of one complete template line."},
+            "step": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2, "description": "Copy k offset = k * [dx,dy], default [0,0] when explicit offsets used."},
+            "offsets": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2}, "description": "Explicit distinct [dx,dy] offsets (length must equal count)."},
+            "check": {"type": "boolean", "description": "Live placement preflight (default true)."},
+            "dry_run": {"type": "boolean", "description": "Plan only by default; false places the preflighted batch in one call."},
+            "force": {"type": "boolean", "description": "Passed to place_buildings (default true)."},
+        },
+        required=["items"],
+    ),
+    _tool(
+        "adjust_lines",
+        "Retire outdated factory lines and deploy a replacement batch as one explicit adjustment. delete_ids removes old "
+        "machines/belts; items is the full replacement blueprint or expanded batch. Checks replacement items while ignoring "
+        "the tiles of delete_ids, so a redesigned line can reuse the old footprint. dry_run (default true) reports both phases "
+        "without changing the game. Live: deletes first, then places all replacement items. Nothing is deleted if the planned "
+        "replacement fails the simulated preflight. If deletion succeeds but placement transport fails, error includes "
+        "deletion_completed=true; inspect live state before retrying. A delete response with the wrong actual deleted count stops before placement. "
+        "After deletion/replacement, newly orphaned OLD remnants created by this adjustment are cascaded automatically "
+        "under auto_cleanup; pre-existing stray orphans and newly deployed items are not swept. Use cleanup_orphans explicitly for unrelated leftovers.",
+        {
+            "delete_ids": {"type": "array", "items": {"type": "string"}, "description": "Distinct building ids of obsolete lines/modules to delete."},
+            "items": {"type": "array", "description": "Replacement building placements [{definition,x,y,z?,rotation?}] (omit/empty for delete-only).",
+                      "items": {"type": "object", "properties": {"definition": {"type": "string"}, "x": {"type": "integer"}, "y": {"type": "integer"}, "z": {"type": "integer"}, "rotation": {"type": "integer", "enum": [0, 1, 2, 3]}}, "required": ["definition", "x", "y"]}},
+            "dry_run": {"type": "boolean", "description": "Preview both phases without deleting/placing (default true); false executes."},
+            "force": {"type": "boolean", "description": "Passed to delete_buildings and place_buildings (default true)."},
+        },
+    ),
+    _tool(
+        "cleanup_orphans",
+        "Cascade-clean dangling passive transport (belts/pipes/lifts). Each round removes only tiles reported as unmatched by "
+        "analyze_orphans, re-indexes remaining connectors, and repeats so removing a dangling tail also removes its newly "
+        "orphaned predecessors. Never targets machines, only passive transport. dry_run defaults to true and simulates the "
+        "full cascade without changing the game; false deletes round-by-round via delete_buildings, checking that every batch was actually deleted. "
+        "max_delete caps total removed ids (default 1000) and refuses a batch that would exceed it; max_rounds (default 8) bounds work. "
+        "For automatic cleanup limited to old remnants of a line adjustment, use adjust_lines instead.",
+        {
+            "dry_run": {"type": "boolean", "description": "Simulate cascade only (default true); false deletes live."},
+            "max_rounds": {"type": "integer", "description": "Maximum analysis/deletion rounds 1..64 (default 8)."},
+            "max_delete": {"type": "integer", "description": "Maximum total orphan tiles to remove 1..5000 (default 1000)."},
+        },
+    ),
+    _tool(
         "audit_game_tools",
         "Whitebox coverage audit of gameplay tools: scanned C# tool simulation classes (authoritative source:line), the runtime building catalog mapped into capability families, and the exact MCP tools available for each family. Use refresh=true to re-scan the exported game source; otherwise reads knowledge/audit/game_tools.json. Returns coverage_level dedicated_geometry_planners+generic or generic_only, plus explicit configuration/verification gaps. Generic placement is never reported as a dedicated recipe, signal-logic or train control implementation.",
         {
@@ -883,6 +953,10 @@ TOOL_ARG_KEYS = {
     "plan_parallel_line": ["lanes", "demand", "lane_rate", "x", "y", "bus_length", "direction", "z", "shift", "search", "check", "dry_run", "force"],
     "plan_overpass": ["kind", "lanes", "span", "x", "y", "direction", "z", "spacing", "side", "check", "dry_run", "force"],
     "measure_throughput": ["seconds", "x", "y", "z", "chunk_x", "chunk_y"],
+    "set_acceleration": ["mode", "workload"],
+    "plan_line_array": ["items", "count", "demand", "capacity_per_line", "step", "offsets", "check", "dry_run", "force"],
+    "adjust_lines": ["delete_ids", "items", "dry_run", "force"],
+    "cleanup_orphans": ["dry_run", "max_rounds", "max_delete"],
     "audit_game_tools": ["refresh", "source_root", "family", "include_types", "include_definitions"],
     "find_game_tools": ["query", "family", "group", "definition", "support", "requested_dedicated", "unlocked", "live"],
     "query_shape_recipe": ["action", "shape", "upper", "amount", "mode", "side", "color"],
@@ -1669,6 +1743,11 @@ def _call_build_path(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         plan = plan_path(kind, args.get("points"), z)
     except ValueError as exc:
         return _tool_error("INVALID_ARGS", str(exc))
+    requested_items = plan["items"]
+    auto_reroute = args.get("auto_reroute", True)
+    auto_reroute = True if auto_reroute is None else bool(auto_reroute)
+    reroute_note = None
+    rerouted = False
     dry_run = args.get("dry_run", True)
     dry_run = True if dry_run is None else bool(dry_run)
     orphan_check = args.get("orphan_check", True)
@@ -1690,13 +1769,89 @@ def _call_build_path(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
             "exit_conflict_count": len(exit_conflicts), "exit_conflicts": exit_conflicts,
             "warnings": warnings, "islands_checked": touched,
         })
-        if exit_conflicts and not dry_run:
-            payload.update({"ok": False, "error": {"code": "EXIT_BLOCKED", "message": "%d existing exit(s) would be blocked; nothing was placed" % len(exit_conflicts)}})
+        # Pull the route forward instead of stopping at the first blocked tile:
+        # search around modules/open exits while preserving both endpoint headings.
+        if auto_reroute and check is not None and int(check.get("conflict_count", 0)) > 0 and len(plan["items"]) >= 2:
+            original_conflicts = int(check.get("conflict_count", 0))
+            p0, p1 = plan["items"][0], plan["items"][1]
+            pa, pb = plan["items"][-2], plan["items"][-1]
+            def _heading(dx, dy):
+                return next((d for d, v in world_view.DIR_VECTORS.items() if v == (dx, dy)), None)
+            first_dir = _heading(p1["x"] - p0["x"], p1["y"] - p0["y"])
+            last_dir = _heading(pb["x"] - pa["x"], pb["y"] - pa["y"])
+            bridge_defs = set(machine_routes.BELT_DEFINITIONS) | {_LIFT1_UP_FORWARD, _LIFT1_DOWN_FORWARD, _PIPE_FORWARD, _PIPE_UP_FORWARD}
+            ctx = _fetch_route_context(bridge_defs, (p0["x"], p0["y"]), (pb["x"], pb["y"]), layers=(0, 1)) if z == 0 and first_dir and last_dir else None
+            path = route_engine.astar_route((p0["x"], p0["y"]), (pb["x"], pb["y"]), first_dir or "E", last_dir or "E",
+                                            (ctx["blocked"] | ctx["protected"]) if ctx else set(), ctx["allowed"] if ctx else None) if ctx else None
+            if path and len(path) >= 2:
+                try:
+                    candidate = plan_path(kind, [{"x": x, "y": y} for x, y in path], z)
+                    new_check, new_warnings, new_touched = _preflight_entities(candidate["items"])
+                    if new_check is not None and int(new_check.get("conflict_count", 0)) < int(check.get("conflict_count", 0)):
+                        rerouted = True
+                        plan = candidate
+                        check, warnings, touched = new_check, new_warnings, new_touched
+                        conflict_count = int(check.get("conflict_count", 0))
+                        exit_conflicts = [c for c in check.get("conflicts", []) if c.get("reason") == "blocks_exit"]
+                        payload.update({"path_length": plan["path_length"], "turns": plan["turns"], "items": plan["items"],
+                                        "orphan_count": int(check.get("orphan_count", 0)), "orphan_endpoints": check.get("orphan_endpoints", []),
+                                        "orphan_free": check.get("orphan_free"), "orphan_roles": check.get("orphan_roles", {}),
+                                        "exit_conflict_count": len(exit_conflicts), "exit_conflicts": exit_conflicts,
+                                        "warnings": warnings, "islands_checked": touched, "conflict_count": conflict_count,
+                                        "conflicts": check.get("conflicts", [])})
+                        reroute_note = {"reason": "avoid_obstacles", "original_conflicts": original_conflicts, "original_length": len(requested_items), "new_length": len(plan["items"])}
+                except ValueError as exc:
+                    reroute_note = {"reason": "reroute_rejected", "detail": str(exc)}
+            else:
+                reroute_note = {"reason": "no_base_route", "blocked_tiles": len(ctx["blocked"]) if ctx else None, "protected_exits": len(ctx["protected"]) if ctx else None}
+            # Still blocked after ground detouring? A straight flyover can cross a boxed-in
+            # corridor. Offer it only when it actually removes conflicts; never adopt
+            # a candidate that fails preflight or silently drops endpoint tiles.
+            current_conflicts = int(check.get("conflict_count", 0))
+            if ctx and current_conflicts > 0 and z == 0 and first_dir == last_dir:
+                dvec = world_view.DIR_VECTORS[first_dir]
+                delta = (pb["x"] - p0["x"], pb["y"] - p0["y"])
+                steps = delta[0] // dvec[0] if dvec[0] and dvec[1] == 0 and delta[0] % dvec[0] == 0 else (delta[1] // dvec[1] if dvec[1] and dvec[0] == 0 and delta[1] % dvec[1] == 0 else -1)
+                variants = []
+                bridge_reason = "not_straight"
+                if steps >= 0 and (delta[0] * dvec[0] + delta[1] * dvec[1]) > 0:
+                    line = [(p0["x"] + dvec[0] * i, p0["y"] + dvec[1] * i) for i in range(steps + 1)]
+                    variants, bridge_reason = _lift_bridge_variants(kind, line, first_dir, ctx)
+                for variant in variants:
+                    try:
+                        new_check, new_warnings, new_touched = _preflight_entities(variant["items"])
+                    except Exception as exc:
+                        reroute_note = dict(reroute_note, bridge_reason="preflight_error:%s" % exc)
+                        break
+                    new_conflicts = int((new_check or {}).get("conflict_count", 0)) if new_check is not None else current_conflicts
+                    if new_check is None or new_conflicts >= current_conflicts:
+                        continue
+                    rerouted = True
+                    plan = {"items": variant["items"], "path_length": len(variant["items"]), "turns": 0}
+                    check, warnings, touched = new_check, new_warnings, new_touched
+                    current_conflicts = new_conflicts
+                    exit_conflicts = [c for c in check.get("conflicts", []) if c.get("reason") == "blocks_exit"]
+                    payload.update({"path_length": plan["path_length"], "turns": 0, "items": plan["items"],
+                                    "orphan_count": int(check.get("orphan_count", 0)), "orphan_endpoints": check.get("orphan_endpoints", []),
+                                    "orphan_free": check.get("orphan_free"), "orphan_roles": check.get("orphan_roles", {}),
+                                    "exit_conflict_count": len(exit_conflicts), "exit_conflicts": exit_conflicts,
+                                    "warnings": warnings, "islands_checked": touched, "conflict_count": current_conflicts,
+                                    "conflicts": check.get("conflicts", []), "bridge": variant["bridges"], "routing": "lift_overpass"})
+                    reroute_note = {"reason": "lift_overpass", "original_conflicts": original_conflicts, "original_length": len(requested_items), "new_length": len(plan["items"]), "span": variant["bridges"][0]["span"]}
+                    if current_conflicts == 0:
+                        break
+                if reroute_note.get("reason") != "lift_overpass":
+                    reroute_note["bridge_reason"] = bridge_reason
+            payload["reroute"] = reroute_note
+            payload["original_path_length"] = len(requested_items)
+        if payload["exit_conflicts"] and not dry_run:
+            payload.update({"ok": False, "error": {"code": "EXIT_BLOCKED", "message": "%d existing exit(s) would be blocked; nothing was placed" % len(payload["exit_conflicts"])}})
             return _tool_text(payload, is_error=True)
         if payload["orphan_count"] and not dry_run and not allow_open_ends:
             payload.update({"ok": False, "error": {"code": "ORPHANED_ROUTE", "message": "%d dangling transport endpoint(s); connect both ends or pass allow_open_ends=true" % payload["orphan_count"]}})
             return _tool_text(payload, is_error=True)
     if dry_run:
+        payload.update({"rerouted": rerouted})
         return _tool_text(payload)
     force = args.get("force", True)
     force = True if force is None else bool(force)
@@ -1869,7 +2024,7 @@ def plan_overpass(kind: str, lanes: int, x: int, y: int, direction: str = "E", s
     }
 
 
-def _preflight_entities(entities: List[Dict[str, Any]]) -> Any:
+def _preflight_entities(entities: List[Dict[str, Any]], ignore_ids: Optional[set] = None) -> Any:
     """Check planned placements against live terrain / occupied tiles / each other.
 
     Returns (check, warnings, touched) where check is None when the bridge state is
@@ -1878,7 +2033,7 @@ def _preflight_entities(entities: List[Dict[str, Any]]) -> Any:
     state, err = _fetch_state(True, True)
     if err is not None:
         return None, [{"message": "state unavailable; conflicts not checked", "error": err}], []
-    existing = [b for b in state.get("buildings") or [] if isinstance(b, dict)]
+    existing = [b for b in state.get("buildings") or [] if isinstance(b, dict) and str(b.get("id", "")) not in (ignore_ids or set())]
     infos, info_warnings = _collect_infos({e["definition"] for e in entities} | {b.get("definition") for b in existing})
     footprints = [world_view.world_tiles(e, (infos.get(e["definition"]) or {}).get("tiles") or []) for e in entities]
     responses: List[Any] = []
@@ -2174,6 +2329,41 @@ def _call_plan_merge_split(mode: str, arguments: Optional[Dict[str, Any]]) -> Di
 # --------------------------------------------------------------------------- #
 # Throughput measurement + end-to-end parallel line (split -> bus -> merge)
 # --------------------------------------------------------------------------- #
+
+
+def _call_set_acceleration(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        args = _clean_args("set_acceleration", arguments)
+        mode = acceleration.normalize_mode(args.get("mode", "auto"))
+        workload = acceleration.normalize_workload(args.get("workload", "production"))
+    except ValueError as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+
+    policy: Optional[Dict[str, Any]] = None
+    if mode == "status":
+        response = _rpc("set_acceleration", {})
+    elif mode == "off":
+        response = _rpc("set_acceleration", {"enabled": False})
+    elif mode in acceleration.MODE_LEVELS:
+        response = _rpc("set_acceleration", {"level": acceleration.MODE_LEVELS[mode]})
+    else:
+        state = _rpc("state", {"include_buildings": False, "include_islands": False})
+        if not state.get("ok"):
+            return _tool_text({"ok": False, "mode": mode, "workload": workload, "error": state.get("error")}, is_error=True)
+        snapshot = state.get("result") if isinstance(state.get("result"), dict) else {}
+        counts = snapshot.get("counts") if isinstance(snapshot.get("counts"), dict) else {}
+        policy = acceleration.decide(workload, counts.get("buildings", 0), bool(snapshot.get("paused", False)))
+        params: Dict[str, Any] = {"level": policy["level"]} if policy["level"] else {"enabled": False}
+        response = _rpc("set_acceleration", params)
+
+    payload: Dict[str, Any] = {"ok": bool(response.get("ok")), "mode": mode, "workload": workload}
+    if policy is not None:
+        payload["policy"] = policy
+    if response.get("ok"):
+        payload["acceleration"] = response.get("result")
+    else:
+        payload["error"] = response.get("error")
+    return _tool_text(payload, is_error=not bool(response.get("ok")))
 
 
 def _call_measure_throughput(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -2729,14 +2919,188 @@ def _call_plan_goal_recipes(arguments: Optional[Dict[str, Any]]) -> Dict[str, An
         return _tool_error("INVALID_ARGS", str(exc))
 
 
+def _fetch_route_context(extra_defs, start=None, goal=None, layers=(0,)):
+    """Read live occupancy/terrain once for adaptive routing.
+
+    Occupied tiles and every existing open item exit are hard obstacles, except the
+    two tiles at which this route is allowed to attach. Only buildable terrain on
+    the requested layers is enterable; absent state returns None for legacy callers.
+    """
+    state, err = _fetch_state(True, True)
+    if err is not None:
+        return None
+    existing = [b for b in state.get("buildings") or [] if isinstance(b, dict)]
+    infos, _ = _collect_infos(set(extra_defs) | {b.get("definition") for b in existing if isinstance(b.get("definition"), str)})
+    owner = world_view.tile_owners(existing, infos)
+    blocked_layers = set(owner)
+    blocked = {(x, y) for (x, y, z) in blocked_layers if z == 0}
+    protected = set()
+    protected_layers = set()
+    for b in existing:
+        info = infos.get(b.get("definition"))
+        if not info:
+            continue
+        for c in world_view.world_connectors(b, info.get("connectors") or []):
+            if c.get("medium") != "item" or c.get("flow") != "out":
+                continue
+            target = tuple(world_view.connector_target(c))
+            protected_layers.add(target)
+            if target[2] == 0 and target[:2] not in (start, goal):
+                protected.add(target[:2])
+    responses = []
+    for isl in state.get("islands") or []:
+        if isinstance(isl, dict):
+            r = _rpc("island_tiles", {"island_id": isl.get("id"), "layers": list(layers)})
+            if r.get("ok"):
+                responses.append(r.get("result") or {})
+    terrain, _available = world_view.terrain_lookup(responses)
+    allowed_layers = {pos for pos, ch in terrain.items() if pos[2] in layers and ch == "#"}
+    allowed = {(x, y) for (x, y, z) in allowed_layers if z == 0}
+    # An occupied tile is not an allowed tile even if a bridge reports stale terrain.
+    def _free_layers(layer):
+        return {(x, y, layer) for x, y, layer in allowed_layers if (x, y, layer) not in blocked_layers}
+    return {"existing": existing, "infos": infos, "blocked": blocked, "protected": protected,
+            "protected_layers": protected_layers,
+            "allowed": allowed, "terrain_read": bool(responses),
+            "free_layers": {layer: _free_layers(layer) for layer in layers}}
+
+
+def _lift_bridge_variants(kind, line, direction, ctx):
+    """Replace a straight ground run with entry belt, lift up, deck, lift down, exit belt.
+
+    Ground occupancy beneath the elevated deck is intentional. Every new footprint
+    (both lift columns and the whole top deck) must be free buildable terrain, and
+    no new footprint may sit on another building's item exit.
+    """
+    if kind not in ("belt", "pipe") or direction not in world_view.DIR_VECTORS:
+        return [], "unsupported_transport"
+    if len(line) < 5:
+        return [], "too_short_for_two_lifts"
+    free = ctx.get("free_layers") or {}
+    if not free.get(0) or not free.get(1):
+        return [], "two_layers_unavailable"
+    infos, protected = ctx["infos"], ctx.get("protected_layers") or set()
+    blocked = (ctx.get("blocked") or set()) | (ctx.get("protected") or set())
+    obstacles = {i for i, p in enumerate(line) if p in blocked}
+    obstacles |= {i for i, p in enumerate(line) if (p[0], p[1], 0) in protected}
+    if not obstacles:
+        return [], "no_straight_ground_obstacle"
+    try:
+        base_items = plan_path(kind, [{"x": x, "y": y} for x, y in line], 0)["items"]
+    except (ValueError, KeyError, TypeError) as exc:
+        return [], "base_geometry:%s" % exc
+    base_at = {(it["x"], it["y"]): it for it in base_items}
+    if len(base_at) != len(line) or len(base_items) != len(line):
+        return [], "base_geometry_not_straight"
+    def _fits(item):
+        info = infos.get(item["definition"])
+        if not isinstance(info, dict) or "__error__" in info or not isinstance(info.get("tiles"), list):
+            return False
+        for tile in world_view.world_tiles(item, info.get("tiles") or []):
+            if tile in protected or tile not in free.get(tile[2], set()):
+                return False
+        return True
+    base_ok = [_fits(base_at[p]) for p in line]
+    def _prefix(i): return i < 0 or all(base_ok[: i + 1])
+    def _suffix(i): return i >= len(line) or all(base_ok[i:])
+    found = []
+    for up in range(1, len(line) - 3):
+        if not _prefix(up - 1):
+            continue
+        for span in range(1, min(64, len(line) - up - 3) + 1):
+            down = up + span + 1
+            exit_idx = down + 1
+            if not _suffix(exit_idx):
+                continue
+            # Only the top deck may span ground obstacles; both lift columns remain buildable.
+            if not obstacles <= set(range(up + 1, down)):
+                continue
+            plan = plan_overpass(kind, 1, line[up + 1][0], line[up + 1][1], direction, span=span)
+            if not all(_fits(item) for item in plan["items"]):
+                continue
+            items = [base_at[p] for p in line[:up]] + plan["items"] + [base_at[p] for p in line[down + 1:]]
+            bridge = {"direction": direction, "span": span, "entry": {"x": line[up - 1][0], "y": line[up - 1][1], "z": 0},
+                      "up_lift": {"x": line[up][0], "y": line[up][1], "z": 0},
+                      "deck": [{"x": p[0], "y": p[1], "z": 1} for p in line[up + 1:down]],
+                      "down_lift": {"x": line[down][0], "y": line[down][1], "z": 1},
+                      "exit": {"x": line[exit_idx][0], "y": line[exit_idx][1], "z": 0},
+                      "crossed_ground_tiles": [{"x": line[i][0], "y": line[i][1], "z": 0} for i in sorted(obstacles)]}
+            found.append((span, up, {"items": items, "bridges": [bridge], "lift_count": 2, "deck_tiles": span}))
+    found.sort(key=lambda t: (t[0], t[1]))
+    return [v for _, _, v in found[:64]], ("ok" if found else "no_free_lift_bridge")
+
+
+def _adaptive_route_candidates(source, sink, infos, source_port, sink_port, start, end, z=0, first_dir=None, last_dir=None, extra_defs=()):
+    """Find a ground detour or, if boxed in, an elevated straight bridge over obstacles."""
+    if z != 0 or first_dir is None or last_dir is None:
+        return [], None
+    # Port targets carry (x, y, z); this search operates on the already-verified z=0 layer.
+    start, end = tuple(start[:2]), tuple(end[:2])
+    bridge_defs = set(extra_defs) | set(machine_routes.BELT_DEFINITIONS) | {_LIFT1_UP_FORWARD, _LIFT1_DOWN_FORWARD, _PIPE_FORWARD, _PIPE_UP_FORWARD}
+    ctx = _fetch_route_context(bridge_defs, tuple(start), tuple(end), layers=(0, 1))
+    if ctx is None:
+        return [], {"reason": "state_unavailable"}
+    infos.update({k: v for k, v in ctx["infos"].items() if isinstance(v, dict) and "__error__" not in v})
+    path = route_engine.astar_route(tuple(start), tuple(end), first_dir, last_dir,
+                                    ctx["blocked"] | ctx["protected"], ctx["allowed"])
+    out = []
+    detail = {"reason": "no_route", "blocked_tiles": len(ctx["blocked"]), "protected_exits": len(ctx["protected"]), "buildable_tiles": len(ctx["allowed"])}
+    geoms = []
+    if path is not None:
+        via = [{"x": x, "y": y} for x, y in path[1:-1]]
+        try:
+            route_geoms = machine_routes.belt_geometry(source, sink, source_port, sink_port, via)
+        except ValueError:
+            detail = {"reason": "direction_mismatch", "path": [list(p) for p in path]}
+            route_geoms = []
+        for geom in route_geoms:
+            geom["search"] = "astar"
+            geoms.append(geom)
+    # A* only moves straight ground belts. A blocked corridor may still be crossed
+    # overhead. Keep this additive: every normal ground candidate is tried first.
+    bridge_reason = None
+    if first_dir == last_dir:
+        dvec = world_view.DIR_VECTORS[first_dir]
+        delta = (end[0] - start[0], end[1] - start[1])
+        if dvec[0] and delta[1] == 0 and delta[0] % dvec[0] == 0 and delta[0] * dvec[0] >= 0:
+            steps = abs(delta[0])
+        elif dvec[1] and delta[0] == 0 and delta[1] % dvec[1] == 0 and delta[1] * dvec[1] >= 0:
+            steps = abs(delta[1])
+        else:
+            steps = -1
+        if steps >= 0:
+            line = [(start[0] + dvec[0] * i, start[1] + dvec[1] * i) for i in range(steps + 1)]
+            variants, bridge_reason = _lift_bridge_variants("belt", line, first_dir, ctx)
+            for variant in variants:
+                geom = {"points": [[list(start)[0], list(start)[1]], [list(end)[0], list(end)[1]]], "items": variant["items"],
+                        "turns": 0, "start": list(start), "end": list(end), "belt_count": sum(1 for i in variant["items"] if i["definition"].startswith("BeltDefault")),
+                        "search": "lift_bridge", "bridges": variant["bridges"], "lift_count": variant["lift_count"], "deck_tiles": variant["deck_tiles"]}
+                geoms.append(geom)
+    for geom in geoms:
+        entities, sid, tid = machine_routes.make_entities(source, sink, None, geom["items"], source_port, sink_port)
+        flow = machine_routes.trace_to_sink(entities, infos, sid, tid)
+        if flow["ok"]:
+            out.append({"source_ports": [source_port], "sink_ports": [sink_port], "source_port": source_port,
+                        "sink_port": sink_port, "geometry": geom, "entities": entities, "flow": flow,
+                        "source_id": sid, "sink_id": tid})
+    detail.update({"reason": "ok" if out else "flow_rejected", "path": [list(p) for p in path] if path is not None else None,
+                   "bridge_reason": bridge_reason})
+    return out, detail
+
+
 def _route_candidates(source, sink, infos, source_port=None, sink_port=None, via=None):
-    """Typed ports + geometry + directed connector tracing for one short route."""
+    """Typed ports, direct/one-bend candidates, then obstacle-aware detours."""
     sp = machine_routes.machine_ports(source["definition"], source["x"], source["y"], source["z"], source["rotation"], infos)
     tp = machine_routes.machine_ports(sink["definition"], sink["x"], sink["y"], sink["z"], sink["rotation"], infos)
     out = machine_routes.choose_port(sp, "out", source_port)
     incoming = machine_routes.choose_port(tp, "in", sink_port)
-    geoms = machine_routes.belt_geometry(source, sink, out, incoming, via)
     result = []
+    try:
+        geoms = machine_routes.belt_geometry(source, sink, out, incoming, via)
+    except ValueError as exc:
+        if via is not None or not str(exc).startswith("ROUTE_DIRECTION_MISMATCH"):
+            raise
+        geoms = []
     for geom in geoms:
         entities, sid, tid = machine_routes.make_entities(source, sink, None, geom["items"], out, incoming)
         flow = machine_routes.trace_to_sink(entities, infos, sid, tid)
@@ -2745,6 +3109,14 @@ def _route_candidates(source, sink, infos, source_port=None, sink_port=None, via
         result.append({"source_ports": sp, "sink_ports": tp, "source_port": out, "sink_port": incoming,
                        "geometry": geom, "entities": entities, "flow": flow,
                        "source_id": sid, "sink_id": tid})
+    if via is None and out["z"] == incoming["z"] == 0:
+        start, end = tuple(out["target"]), tuple(incoming["target"])
+        last_dir = world_view.opposite_direction(incoming["direction"])
+        adaptive, _ = _adaptive_route_candidates(source, sink, infos, out, incoming, start, end,
+                                                 0, out["direction"], last_dir,
+                                                 (source["definition"], sink["definition"]))
+        seen = {tuple(tuple(p) for p in c["geometry"]["points"]) for c in result}
+        result.extend(c for c in adaptive if tuple(tuple(p) for p in c["geometry"]["points"]) not in seen)
     return result, sp, tp
 
 
@@ -2980,6 +3352,259 @@ def _call_plan_cutter(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         return _tool_error(code, msg)
 
 
+# --------------------------------------------------------------------------- #
+# Batch factory deployment, adjustment, and cascading orphan cleanup
+# --------------------------------------------------------------------------- #
+
+
+def _call_plan_line_array(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Clone a complete validated production line into one preflighted batch."""
+    try:
+        args = _clean_args("plan_line_array", arguments)
+        count = args.get("count")
+        offsets = args.get("offsets")
+        step = args.get("step", [0, 0])
+        if offsets is None and step == [0, 0] and count is None:
+            raise ValueError("give count with step/offsets, or demand with capacity_per_line")
+        expanded = factory.expand_array(args.get("items"), count, offsets, step,
+                                        args.get("demand"), args.get("capacity_per_line"))
+    except (ValueError, TypeError) as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    dry_run = args.get("dry_run", True)
+    dry_run = True if dry_run is None else bool(dry_run)
+    force = args.get("force", True)
+    force = True if force is None else bool(force)
+    check_enabled = args.get("check", True)
+    check_enabled = True if check_enabled is None else bool(check_enabled)
+    payload: Dict[str, Any] = {"ok": True, "dry_run": dry_run, **expanded}
+    if check_enabled:
+        check, warnings, touched = _preflight_entities(expanded["items"])
+        conflicts = int((check or {}).get("conflict_count", 0))
+        payload.update({"preflight_checked": check is not None, "conflict_count": conflicts,
+                        "conflicts": (check or {}).get("conflicts", [])[:50],
+                        "orphan_count": int((check or {}).get("orphan_count", 0)),
+                        "valid": check is not None and conflicts == 0, "warnings": warnings, "islands_checked": touched})
+    else:
+        payload.update({"preflight_checked": False, "valid": None, "conflict_count": None})
+    if dry_run:
+        return _tool_text(payload)
+    if payload.get("preflight_checked") is not True or payload.get("valid") is not True:
+        payload.update({"ok": False, "error": {"code": "ROUTE_PREFLIGHT_FAILED", "message": "batch not deployed: live preflight must confirm zero placement conflicts"}})
+        return _tool_text(payload, is_error=True)
+    response = _rpc("place_buildings", {"items": expanded["items"], "force": force})
+    if not response.get("ok"):
+        payload.update({"ok": False, "error": response.get("error") or {"code": "INTERNAL", "message": "place_buildings failed"}})
+        return _tool_text(payload, is_error=True)
+    result = response.get("result") or {}
+    payload.update({"succeeded": result.get("succeeded"), "failed": result.get("failed"), "results": result.get("results")})
+    failed = result.get("failed")
+    if isinstance(failed, int) and not isinstance(failed, bool) and failed > 0:
+        payload.update({"ok": False, "error": {"code": "PLACEMENT_PARTIAL", "message": "%d batch item(s) were not placed; inspect live state" % failed}})
+        return _tool_text(payload, is_error=True)
+    return _tool_text(payload)
+
+
+def _orphan_report_for(buildings, infos):
+    return world_view.analyze_orphans(buildings, infos)
+
+
+def _call_cleanup_orphans(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Cascade-delete only passive transport tiles with unmatched connectors.
+
+    Each round removes tiles reported by analyze_orphans, then re-indexes the
+    remaining world. Removing a dangling tail exposes its predecessor as the next
+    orphan, so an abandoned branch is removed completely without touching machines
+    or a different connected branch.
+    """
+    try:
+        args = _clean_args("cleanup_orphans", arguments)
+        dry_run = args.get("dry_run", True)
+        dry_run = True if dry_run is None else bool(dry_run)
+        max_rounds = args.get("max_rounds", 8)
+        max_delete = args.get("max_delete", 1000)
+        for name, v, lo, hi in (("max_rounds", max_rounds, 1, 64), ("max_delete", max_delete, 1, 5000)):
+            if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+                raise ValueError("%s must be an integer in %d..%d" % (name, lo, hi))
+    except (ValueError, TypeError) as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    removed, rounds = [], []
+    if dry_run:
+        state, err = _fetch_state(True, False)
+        buildings = [b for b in (state.get("buildings") or []) if isinstance(b, dict)] if err is None else []
+        infos, _ = _collect_infos({b.get("definition") for b in buildings if isinstance(b.get("definition"), str)}) if err is None else ({}, [])
+        report = None
+        for _ in range(max_rounds):
+            report = _orphan_report_for(buildings, infos)
+            ids = sorted({str(e["id"]) for e in report["orphan_endpoints"]})
+            if not ids:
+                break
+            if len(removed) + len(ids) > max_delete:
+                return _tool_text({"ok": False, "dry_run": True, "removed_ids": removed, "rounds": rounds,
+                                   "error": {"code": "DELETE_LIMIT_EXCEEDED", "message": "cleanup would delete more than max_delete=%d; nothing was deleted" % max_delete}}, is_error=True)
+            rounds.append({"round": len(rounds) + 1, "removed_count": len(ids), "removed_ids": ids})
+            removed.extend(ids)
+            gone = set(ids)
+            buildings = [b for b in buildings if str(b.get("id")) not in gone]
+        return _tool_text({"ok": err is None, "dry_run": True, "removed_count": len(removed), "removed_ids": removed,
+                           "rounds": rounds, "remaining_orphan_count": None if report is None else report["orphan_count"],
+                           **({"error": err} if err else {})}, is_error=err is not None)
+    # Live: delete one analysis batch at a time, refetching the authoritative state.
+    for _ in range(max_rounds):
+        state, err = _fetch_state(True, False)
+        if err is not None:
+            return _tool_text({"ok": False, "dry_run": False, "removed_ids": removed, "rounds": rounds, "error": err}, is_error=True)
+        buildings = [b for b in state.get("buildings") or [] if isinstance(b, dict)]
+        infos, _ = _collect_infos({b.get("definition") for b in buildings if isinstance(b.get("definition"), str)})
+        report = _orphan_report_for(buildings, infos)
+        ids = sorted({str(e["id"]) for e in report["orphan_endpoints"]})
+        if not ids:
+            return _tool_text({"ok": True, "dry_run": False, "removed_count": len(removed), "removed_ids": removed,
+                               "rounds": rounds, "remaining_orphan_count": report["orphan_count"]})
+        if len(removed) + len(ids) > max_delete:
+            return _tool_text({"ok": False, "dry_run": False, "removed_ids": removed, "rounds": rounds,
+                               "error": {"code": "DELETE_LIMIT_EXCEEDED", "message": "further orphan batch exceeds max_delete=%d; remaining state kept" % max_delete}}, is_error=True)
+        response = _rpc("delete_buildings", {"ids": ids, "force": True})
+        if not response.get("ok"):
+            return _tool_text({"ok": False, "dry_run": False, "removed_ids": removed, "rounds": rounds,
+                               "error": response.get("error") or {"code": "INTERNAL", "message": "delete_buildings failed"}}, is_error=True)
+        result = response.get("result") or {}
+        deleted = result.get("deleted")
+        if isinstance(deleted, bool) or not isinstance(deleted, int) or deleted != len(ids):
+            return _tool_text({"ok": False, "dry_run": False, "removed_count": len(removed), "removed_ids": removed,
+                               "rounds": rounds, "delete_result": result,
+                               "error": {"code": "DELETE_INCOMPLETE", "message": "bridge reported %r deleted for %d requested orphan ids; stopping and requiring a live state check" % (deleted, len(ids))}}, is_error=True)
+        removed.extend(ids)
+        rounds.append({"round": len(rounds) + 1, "removed_count": len(ids), "removed_ids": ids, "delete_result": result})
+    return _tool_text({"ok": True, "dry_run": False, "removed_count": len(removed), "removed_ids": removed,
+                       "rounds": rounds, "remaining_orphan_count": None, "truncated": True,
+                       "note": "max_rounds reached; call cleanup_orphans again to continue"})
+
+
+def _cascade_old_orphans(eligible_ids, max_rounds=8, max_delete=1000):
+    """Delete ONLY newly orphaned remnants of an adjusted batch, one verified round at a time."""
+    removed, rounds = [], []
+    for _ in range(max_rounds):
+        state, err = _fetch_state(True, False)
+        if err is not None:
+            return {"ok": False, "removed_ids": removed, "removed_count": len(removed), "rounds": rounds, "error": err}
+        buildings = [b for b in state.get("buildings") or [] if isinstance(b, dict)]
+        infos, _ = _collect_infos({b.get("definition") for b in buildings if isinstance(b.get("definition"), str)})
+        report = _orphan_report_for(buildings, infos)
+        ids = sorted({str(e["id"]) for e in report["orphan_endpoints"] if str(e["id"]) in eligible_ids})
+        if not ids:
+            return {"ok": True, "removed_ids": removed, "removed_count": len(removed), "rounds": rounds, "remaining_eligible_orphans": 0}
+        if len(removed) + len(ids) > max_delete:
+            return {"ok": False, "removed_ids": removed, "removed_count": len(removed), "rounds": rounds,
+                    "error": {"code": "DELETE_LIMIT_EXCEEDED", "message": "automatic cleanup would exceed max_delete=%d; remaining old orphans kept" % max_delete}}
+        response = _rpc("delete_buildings", {"ids": ids, "force": True})
+        if not response.get("ok"):
+            return {"ok": False, "removed_ids": removed, "removed_count": len(removed), "rounds": rounds,
+                    "error": response.get("error") or {"code": "INTERNAL", "message": "delete_buildings failed"}}
+        result = response.get("result") or {}
+        deleted = result.get("deleted")
+        if isinstance(deleted, bool) or not isinstance(deleted, int) or deleted != len(ids):
+            return {"ok": False, "removed_ids": removed, "removed_count": len(removed), "rounds": rounds, "delete_result": result,
+                    "error": {"code": "DELETE_INCOMPLETE", "message": "bridge reported %r deleted for %d old orphan ids; inspect live state" % (deleted, len(ids))}}
+        removed.extend(ids)
+        rounds.append({"round": len(rounds) + 1, "removed_count": len(ids), "removed_ids": ids, "delete_result": result})
+    return {"ok": False, "removed_ids": removed, "removed_count": len(removed), "rounds": rounds, "truncated": True,
+            "error": {"code": "AUTO_CLEANUP_INCOMPLETE", "message": "automatic cleanup reached max_rounds=%d; call cleanup_orphans to continue" % max_rounds}}
+
+
+def _call_adjust_lines(arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Delete obsolete lines then deploy a replacement batch as two explicit phases."""
+    try:
+        args = _clean_args("adjust_lines", arguments)
+        dry_run = args.get("dry_run", True)
+        dry_run = True if dry_run is None else bool(dry_run)
+        delete_ids = args.get("delete_ids", [])
+        if not isinstance(delete_ids, list) or not all(isinstance(x, str) and x for x in delete_ids) or len(set(delete_ids)) != len(delete_ids):
+            raise ValueError("delete_ids must be an array of distinct non-empty building id strings")
+        raw_items = args.get("items")
+        if raw_items:
+            validated = factory.validate_items(raw_items)
+            expanded = {"items": validated, "copies": 1, "item_count": len(validated)}
+        else:
+            expanded = {"items": [], "copies": 0, "item_count": 0}
+        if not delete_ids and not expanded["items"]:
+            raise ValueError("give at least one of delete_ids or items")
+        force = args.get("force", True)
+        force = True if force is None else bool(force)
+    except (ValueError, TypeError) as exc:
+        return _tool_error("INVALID_ARGS", str(exc))
+    payload: Dict[str, Any] = {"ok": True, "dry_run": dry_run, "delete_ids": delete_ids, "deleted_count": 0,
+                               "item_count": expanded["item_count"], "copies": expanded.get("copies", 0), "items": expanded["items"]}
+    prior_check = None
+    if expanded["items"]:
+        check, warnings, touched = _preflight_entities(expanded["items"], ignore_ids=set(delete_ids))
+        conflicts = int((check or {}).get("conflict_count", 0))
+        prior_check = check
+        payload.update({"preflight_checked": check is not None, "valid": check is not None and conflicts == 0,
+                        "conflict_count": conflicts, "conflicts": (check or {}).get("conflicts", [])[:50],
+                        "orphan_count": int((check or {}).get("orphan_count", 0)), "orphan_endpoints": (check or {}).get("orphan_endpoints", []),
+                        "warnings": warnings, "islands_checked": touched})
+        if not payload["valid"]:
+            payload.update({"ok": False, "error": {"code": "ROUTE_PREFLIGHT_FAILED", "message": "nothing deleted or placed: replacement fails preflight after planned deletions"}})
+            return _tool_text(payload, is_error=True)
+    if dry_run:
+        payload["would_delete_count"] = len(delete_ids)
+        return _tool_text(payload)
+    # Snapshot which existing passive connections were already healthy before the change.
+    # Automatic cleanup is scoped to OLD ids that become orphaned by this adjustment:
+    # freshly deployed stubs and unrelated pre-existing lines are never swept implicitly.
+    eligible_old = set()
+    if delete_ids:
+        old_state, old_err = _fetch_state(True, False)
+        if old_err is not None:
+            payload.update({"ok": False, "error": old_err})
+            return _tool_text(payload, is_error=True)
+        old_buildings = [b for b in old_state.get("buildings") or [] if isinstance(b, dict)]
+        old_infos, _ = _collect_infos({b.get("definition") for b in old_buildings if isinstance(b.get("definition"), str)})
+        old_report = _orphan_report_for(old_buildings, old_infos)
+        already_orphan = {str(e["id"]) for e in old_report["orphan_endpoints"]}
+        eligible_old = {str(b.get("id")) for b in old_buildings if b.get("id") is not None} - already_orphan - set(delete_ids)
+
+    def _auto_cleanup():
+        if not delete_ids:
+            return
+        report = _cascade_old_orphans(eligible_old)
+        report["scope"] = "old_buildings_newly_orphaned_by_this_adjustment"
+        payload["auto_cleanup"] = report
+        if not report.get("ok") and payload.get("ok"):
+            payload["ok"] = False
+            payload["error"] = report.get("error") or {"code": "AUTO_CLEANUP_INCOMPLETE", "message": "automatic cleanup needs a live state check"}
+    if delete_ids:
+        response = _rpc("delete_buildings", {"ids": delete_ids, "force": force})
+        if not response.get("ok"):
+            payload.update({"ok": False, "error": response.get("error") or {"code": "INTERNAL", "message": "delete_buildings failed"}})
+            return _tool_text(payload, is_error=True)
+        payload["delete_result"] = response.get("result")
+        deleted = (response.get("result") or {}).get("deleted")
+        if isinstance(deleted, bool) or not isinstance(deleted, int) or deleted != len(delete_ids):
+            payload["deletion_completed"] = False
+            payload["deleted_count"] = deleted if isinstance(deleted, int) and not isinstance(deleted, bool) else 0
+            payload.update({"ok": False, "error": {"code": "DELETE_INCOMPLETE", "message": "bridge deleted %r of %d requested ids; replacement was not attempted; inspect live state before retrying" % (deleted, len(delete_ids))}})
+            return _tool_text(payload, is_error=True)
+        payload["deleted_count"] = deleted
+    if not expanded["items"]:
+        _auto_cleanup()
+        return _tool_text(payload, is_error=not payload["ok"])
+    response = _rpc("place_buildings", {"items": expanded["items"], "force": force})
+    if not response.get("ok"):
+        payload.update({"ok": False, "deletion_completed": bool(delete_ids), "error": response.get("error") or {"code": "INTERNAL", "message": "place_buildings failed"}})
+        _auto_cleanup()
+        return _tool_text(payload, is_error=True)
+    result = response.get("result") or {}
+    payload.update({"succeeded": result.get("succeeded"), "failed": result.get("failed"), "results": result.get("results"), "deletion_completed": bool(delete_ids)})
+    failed = result.get("failed")
+    if isinstance(failed, int) and not isinstance(failed, bool) and failed > 0:
+        payload.update({"ok": False, "error": {"code": "PLACEMENT_PARTIAL", "message": "%d replacement item(s) were not placed; inspect live state" % failed}})
+        _auto_cleanup()
+        return _tool_text(payload, is_error=True)
+    _auto_cleanup()
+    return _tool_text(payload, is_error=not payload["ok"])
+
+
 TEXT_TOOLS = (
     "render_map",
     "check_connections",
@@ -2993,6 +3618,10 @@ TEXT_TOOLS = (
     "plan_merge",
     "plan_split",
     "measure_throughput",
+    "set_acceleration",
+    "plan_line_array",
+    "adjust_lines",
+    "cleanup_orphans",
     "plan_parallel_line",
     "plan_overpass",
     "audit_game_tools",
@@ -3033,6 +3662,14 @@ def _call_text_tool(name: str, arguments: Optional[Dict[str, Any]]) -> Dict[str,
         return _call_plan_merge_split("split", arguments)
     if name == "measure_throughput":
         return _call_measure_throughput(arguments)
+    if name == "set_acceleration":
+        return _call_set_acceleration(arguments)
+    if name == "plan_line_array":
+        return _call_plan_line_array(arguments)
+    if name == "adjust_lines":
+        return _call_adjust_lines(arguments)
+    if name == "cleanup_orphans":
+        return _call_cleanup_orphans(arguments)
     if name == "plan_parallel_line":
         return _call_plan_parallel_line(arguments)
     if name == "plan_overpass":

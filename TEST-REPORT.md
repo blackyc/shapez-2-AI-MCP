@@ -1,5 +1,17 @@
 # 测试与验收报告 — Shapez2-AI-MCP v0.0.1-rc
 
+## 最新本地验证 — 2026-12-29（MCP 0.0.9 / 桥接 0.0.7，未发布）
+
+- `python -m unittest discover -s tests -q`：**Ran 141 tests in 17.932s — OK**，退出码 0；其中新增策略/集成测试位于 `tests/test_acceleration_factory_routing.py`。
+- `python mcp_server.py --self-test`：退出码 0。
+- `dotnet build mod/Shapez2AIBridge/Shapez2AIBridge.csproj -c Release --no-restore -t:Rebuild -v minimal`：强制重编译成功，0 警告、0 错误，输出 `mod/Shapez2AIBridge/bin/Release/netstandard2.1/Shapez2AIBridge.dll`。
+- `python tools/build_release.py`：重新生成能力矩阵与本地候选 zip（51 个包内条目，对应摘要写入包外相邻的 `.sha256` 文件）。将重建的包解压到独立临时目录后，打包的 `mcp_server.py --self-test` 退出 0，打包的离线测试 **Ran 141 tests in 19.050s — OK**、退出 0；未部署到游戏。
+- 本轮由假桥及固定实时格式样本验证：加速倍率映射与自动负载策略、显式/关闭/状态 RPC 转发、八份产线一次部署、部分放置报错、孤儿级联预演/实删、删除失败不继续替换、换线后只清理本次新孤儿、A* 地面绕行、升降桥完整连通/上层占用拒绝/实铺。
+- 运行目录与导出定义中没有确认到可独立调用的传送带发射器 ID，故自动回退使用升降桥并列为限制；没有把未确认的设备写入工具或交付。
+- **未覆盖**：本轮未部署新 DLL 到运行中的游戏，127.0.0.1:8765 无可用桥接；未做实机 UI 点击/速度效果/游戏帧率、实际批量建厂吞吐、旧存档回归或任意三维布线最优性验证。C# 编译通过不等于实机行为通过。下方为 2026-12-27 历史基线记录，不冒作本轮结果。
+
+## 历史基线 — 2026-12-27 本地验证
+
 日期：2026-12-27（Asia/Shanghai）。候选版 `0.0.1`；MCP 实现 `0.0.8`；桥接 `0.0.6`。仅记录实际执行过的检查；本报告不是公开发布或许可变更记录。
 
 ## 离线自动验证

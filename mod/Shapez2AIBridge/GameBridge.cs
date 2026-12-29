@@ -93,6 +93,7 @@ public static class GameBridge
             case "place_buildings":
             case "delete_buildings":
             case "set_speed":
+            case "set_acceleration":
             case "undo":
             case "redo":
             case "place_islands":
@@ -291,7 +292,8 @@ public static class GameBridge
                     ["ai_paused"] = BridgeState.AiPaused,
                     ["client_connected"] = BridgeState.ClientConnected,
                     ["client"] = BridgeState.ClientName,
-                    ["tool_calls"] = BridgeState.ToolCalls
+                    ["tool_calls"] = BridgeState.ToolCalls,
+                    ["acceleration"] = AccelerationSummary()
                 };
 
             case "hud_status":
@@ -368,6 +370,10 @@ public static class GameBridge
                 EnsureNotPaused();
                 return SetSpeed(p);
 
+            case "set_acceleration":
+                EnsureNotPaused();
+                return SetAcceleration(p);
+
             case "set_camera":
                 return SetCamera(p);
 
@@ -441,7 +447,8 @@ public static class GameBridge
             ["client"] = BridgeState.ClientName,
             ["ever_connected"] = BridgeState.EverConnected,
             ["tool_calls"] = BridgeState.ToolCalls,
-            ["last_action"] = BridgeState.LastAction
+            ["last_action"] = BridgeState.LastAction,
+            ["acceleration"] = AccelerationSummary()
         };
     }
 
@@ -503,6 +510,7 @@ public static class GameBridge
             ["game_version"] = UnityEngine.Application.version,
             ["paused"] = speed.IsPaused,
             ["speed"] = Math.Round(speed.Speed, 4),
+            ["acceleration"] = Acceleration.Status(speed),
             ["player_level"] = research.PlayerLevel.Level,
             ["counts"] = new Dictionary<string, object>
             {
@@ -1227,6 +1235,9 @@ public static class GameBridge
             throw new RpcException("MISSING_PARAM", "provide 'paused' (bool) and/or 'speed' (0..25)");
         }
 
+        if (wantedSpeed.HasValue && wantedSpeed.Value < 0) throw new RpcException("INVALID_PARAM", "speed must be >= 0");
+        Acceleration.OnExternalSpeedChange();
+
         if (paused.HasValue)
         {
             if (paused.Value)
@@ -1240,7 +1251,6 @@ public static class GameBridge
         }
         if (wantedSpeed.HasValue)
         {
-            if (wantedSpeed.Value < 0) throw new RpcException("INVALID_PARAM", "speed must be >= 0");
             speed.Speed = wantedSpeed.Value;
         }
 
@@ -1249,6 +1259,46 @@ public static class GameBridge
             ["paused"] = speed.IsPaused,
             ["speed"] = Math.Round(speed.Speed, 4)
         };
+    }
+
+    private static Dictionary<string, object> AccelerationSummary()
+    {
+        int level = Acceleration.Level;
+        return new Dictionary<string, object>
+        {
+            ["level"] = level,
+            ["multiplier"] = level > 0 ? Acceleration.Multipliers[level] : 1f,
+            ["label"] = Acceleration.LabelFor(level)
+        };
+    }
+
+    private static object SetAcceleration(JObject p)
+    {
+        GameSessionOrchestrator session = RequireSession();
+        SimulationSpeedManager speed = Field<SimulationSpeedManager>(session, "SimulationSpeed");
+        try
+        {
+            return Acceleration.Set(speed, p);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new RpcException("INVALID_PARAM", ex.Message);
+        }
+    }
+
+    /// <summary>Main-thread entry used by the HUD arrow button to cycle 2x → 5x → 10x.</summary>
+    public static Dictionary<string, object> ApplyAccelerationFromHud(int level)
+    {
+        try
+        {
+            GameSessionOrchestrator session = RequireSession();
+            SimulationSpeedManager speed = Field<SimulationSpeedManager>(session, "SimulationSpeed");
+            return Acceleration.Enable(speed, level, "hud");
+        }
+        catch (Exception ex)
+        {
+            return new Dictionary<string, object> { ["enabled"] = false, ["applied"] = false, ["error"] = ex.Message };
+        }
     }
 
     private static object SetCamera(JObject p)

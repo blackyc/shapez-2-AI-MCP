@@ -10,7 +10,7 @@
     "dedicated_ready_groups": 24,
     "generic_only_groups": 43,
     "requested_dedicated_groups": 6,
-    "mcp_tool_count": 51
+    "mcp_tool_count": 55
   },
   "tools": [
     {

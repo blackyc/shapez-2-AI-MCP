@@ -107,6 +107,8 @@ public class AIBridgeHud : MonoBehaviour
         bool paused = BridgeState.AiPaused;
         bool connected = BridgeState.ClientConnected;
         bool everConnected = BridgeState.EverConnected;
+        int accelLevel = Acceleration.Level;
+        string accelText = Acceleration.LabelFor(accelLevel);
 
         string title = "SHAPEZ AI 2 v" + AIBridgeMod.ModVersion;
         string btnText = paused ? "恢复 AI" : "暂停 AI";
@@ -139,6 +141,7 @@ public class AIBridgeHud : MonoBehaviour
         GUIStyle fpsStyle = LabelStyle("fps", Mathf.RoundToInt(11.5f * k), Cyan, FontStyle.Bold);
         GUIStyle msgStyle = LabelStyle("msg", Mathf.RoundToInt(12.5f * k), MsgText, FontStyle.Normal);
         GUIStyle iconStyle = ButtonStyle("icon", Mathf.RoundToInt(13f * k));
+        GUIStyle accelStyle = ButtonStyle(accelLevel > 0 ? "boost" : "boostOff", Mathf.RoundToInt(13f * k));
 
         // ---- measure ------------------------------------------------------
         float padX = 14f * k;
@@ -156,6 +159,7 @@ public class AIBridgeHud : MonoBehaviour
         float wChip = chipStyle.CalcSize(new GUIContent(chipText)).x + 14f * k;
         float chipH = Mathf.Ceil(22f * k);
         float wFps = fpsStyle.CalcSize(new GUIContent(fpsText)).x;
+        float wAccel = Mathf.Max(42f * k, accelStyle.CalcSize(new GUIContent(accelText)).x + 20f * k);
 
         float maxMsgW = 360f * k;
         message = FitText(msgStyle, message, maxMsgW);
@@ -165,11 +169,11 @@ public class AIBridgeHud : MonoBehaviour
         float panelW;
         if (_collapsed)
         {
-            panelW = padX + handleW + gap + dotBox + gap * 0.6f + wTitle + gap + wChip + gap * 0.7f + collapseW + padX;
+            panelW = padX + handleW + gap + dotBox + gap * 0.6f + wTitle + gap + wChip + gap + wAccel + gap * 0.7f + collapseW + padX;
         }
         else
         {
-            panelW = padX + handleW + gap * 0.8f + dotBox + gap * 0.7f + wTitle + gap + wBtn + gap + wChip + gap * 0.8f + wFps + gap + wMsg + gap * 0.4f + collapseW + padX;
+            panelW = padX + handleW + gap * 0.8f + dotBox + gap * 0.7f + wTitle + gap + wBtn + gap + wChip + gap + wAccel + gap + wFps + gap + wMsg + gap * 0.4f + collapseW + padX;
         }
         panelW = Mathf.Ceil(panelW);
         panelH = _collapsed ? Mathf.Ceil(30f * k) + padY * 2f : panelH;
@@ -252,6 +256,15 @@ public class AIBridgeHud : MonoBehaviour
             DrawChip(chipRect, paused, chipText, chipStyle, k);
             x += wChip + gap * 0.7f;
 
+            // acceleration arrow: cycles 》 → 》》 → 》》》
+            Rect accelRect = new Rect(x, cy - btnH * 0.5f, wAccel, btnH);
+            if (GUI.Button(accelRect, accelText, accelStyle))
+            {
+                int next = Acceleration.Level >= 3 ? 1 : Acceleration.Level + 1;
+                GameBridge.ApplyAccelerationFromHud(next);
+            }
+            x += wAccel + gap * 0.7f;
+
             // expand button at right edge
             Rect expandRect = new Rect(px + panelW - padX - collapseW, cy - 12f * k, collapseW, 24f * k);
             if (GUI.Button(expandRect, "□", iconStyle))
@@ -275,6 +288,15 @@ public class AIBridgeHud : MonoBehaviour
             Rect chipRect = new Rect(x, cy - chipH * 0.5f, wChip, chipH);
             DrawChip(chipRect, paused, chipText, chipStyle, k);
             x += wChip + gap * 0.8f;
+
+            // acceleration arrow: cycles 》 → 》》 → 》》》 (AI can also set/disable it through RPC)
+            Rect accelRect = new Rect(x, cy - btnH * 0.5f, wAccel, btnH);
+            if (GUI.Button(accelRect, accelText, accelStyle))
+            {
+                int next = Acceleration.Level >= 3 ? 1 : Acceleration.Level + 1;
+                GameBridge.ApplyAccelerationFromHud(next);
+            }
+            x += wAccel + gap;
 
             // fps
             fpsStyle.Draw(new Rect(x, cy - 10f * k, wFps + 2f, 20f * k), new GUIContent(fpsText), false, false, false, false);
@@ -406,7 +428,19 @@ public class AIBridgeHud : MonoBehaviour
         };
 
         Color textColor;
-        if (icon)
+        if (key == "boost" || key == "boostOff")
+        {
+            bool on = key == "boost";
+            Color fill = on ? new Color(0.1f, 0.65f, 0.85f, 0.35f) : new Color(0.616f, 0.306f, 0.867f, 0.13f);
+            Color border = on ? new Color(0.404f, 0.91f, 0.976f, 0.95f) : new Color(0.616f, 0.306f, 0.867f, 0.45f);
+            style.normal.background = RoundedTexture(6, fill, border, 1.2f);
+            style.hover.background = RoundedTexture(6, new Color(0.1f, 0.65f, 0.85f, 0.55f), new Color(0.404f, 0.91f, 0.976f, 1f), 1.2f);
+            style.active.background = RoundedTexture(6, new Color(0.1f, 0.65f, 0.85f, 0.72f), Color.white, 1.2f);
+            textColor = on ? Cyan : PurplePale;
+            style.hover.textColor = Color.white;
+            style.active.textColor = Color.white;
+        }
+        else if (icon)
         {
             Texture2D hoverIcon = RoundedTexture(6, new Color(0.616f, 0.306f, 0.867f, 0.28f), new Color(0, 0, 0, 0), 0f);
             style.border = new RectOffset(6, 6, 6, 6);

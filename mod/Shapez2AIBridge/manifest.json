@@ -1,6 +1,6 @@
 {
-  "Version": "0.0.6",
-  "Description": "Local HTTP bridge that exposes the running Shapez 2 session to an external AI agent (MCP server).",
+  "Version": "0.0.7",
+  "Description": "Local HTTP bridge for Shapez 2 AI agents: MCP control, simulation acceleration overlay and automatic factory routing.",
   "Author": "blackyc",
   "AffectsSaveGames": false,
   "DisablesAchievements": true,

@@ -1,6 +1,6 @@
 {
   "schema": "shapez2-whitebox-tools/v1",
-  "generated_at": "2026-12-26T18:05:05+00:00",
+  "generated_at": "2026-12-29T10:38:32+00:00",
   "authority": {
     "source_root": "E:\\shapez 2\\AssetRipper_export_20261223_173152\\Scripts",
     "whitebox": "exported C# simulation classes under Game.Content / Game.Content.Features (prediction excluded)",
@@ -1820,14 +1820,16 @@
     "locations_sha256": "b14cfb5ad4c9095f396c6cc6c70ff03e7edc84d06a9dca07f973f65e7f87108d"
   },
   "mcp": {
-    "server_version": "0.0.8",
-    "tool_count": 51,
+    "server_version": "0.0.9",
+    "tool_count": 55,
     "tools": [
+      "adjust_lines",
       "analyze_shape",
       "audit_game_tools",
       "build_path",
       "capture_screenshot",
       "check_connections",
+      "cleanup_orphans",
       "delete_buildings",
       "delete_islands",
       "export_design",
@@ -1857,6 +1859,7 @@
       "plan_cutter",
       "plan_extractor_connection",
       "plan_goal_recipes",
+      "plan_line_array",
       "plan_machine_connection",
       "plan_merge",
       "plan_overpass",
@@ -1868,6 +1871,7 @@
       "redo",
       "render_map",
       "save_game",
+      "set_acceleration",
       "set_ai_paused",
       "set_camera",
       "set_simulation_speed",
@@ -1926,6 +1930,9 @@
         "plan_split",
         "plan_parallel_line",
         "plan_overpass",
+        "plan_line_array",
+        "adjust_lines",
+        "cleanup_orphans",
         "place_design",
         "place_buildings",
         "delete_buildings",
@@ -2031,6 +2038,7 @@
       "mcp_tools": [
         "get_building_catalog",
         "get_building_info",
+        "set_acceleration",
         "place_buildings",
         "delete_buildings",
         "check_connections",
@@ -2107,6 +2115,9 @@
         "plan_cutter",
         "plan_machine_connection",
         "plan_extractor_connection",
+        "plan_line_array",
+        "adjust_lines",
+        "cleanup_orphans",
         "place_design",
         "place_buildings",
         "delete_buildings",
@@ -2235,7 +2246,7 @@
     "whitebox_tool_simulations": 77,
     "runtime_groups": 67,
     "runtime_definitions": 131,
-    "mcp_tools": 51,
+    "mcp_tools": 55,
     "families": 8,
     "unclassified_runtime": 0
   }

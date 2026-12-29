@@ -136,14 +136,14 @@ def scan_whitebox(source_root: str) -> Dict[str, Any]:
 
 
 MCP_FAMILY_TOOLS = {
-    "belts_transport": ["build_path", "plan_bus", "plan_merge", "plan_split", "plan_parallel_line", "plan_overpass", "place_design", "place_buildings", "delete_buildings", "get_building_info", "check_connections", "trace_flow", "probe_flow", "measure_throughput", "render_map"],
-    "shape_processing": ["query_shape_recipe", "plan_shape_recipe", "plan_goal_recipes", "plan_cutter", "plan_machine_connection", "plan_extractor_connection", "place_design", "place_buildings", "delete_buildings", "get_building_info", "get_shape_legend", "analyze_shape", "check_connections", "trace_flow", "probe_flow", "measure_throughput", "render_map"],
+    "belts_transport": ["build_path", "plan_bus", "plan_merge", "plan_split", "plan_parallel_line", "plan_overpass", "plan_line_array", "adjust_lines", "cleanup_orphans", "place_design", "place_buildings", "delete_buildings", "get_building_info", "check_connections", "trace_flow", "probe_flow", "measure_throughput", "render_map"],
+    "shape_processing": ["query_shape_recipe", "plan_shape_recipe", "plan_goal_recipes", "plan_cutter", "plan_machine_connection", "plan_extractor_connection", "plan_line_array", "adjust_lines", "cleanup_orphans", "place_design", "place_buildings", "delete_buildings", "get_building_info", "get_shape_legend", "analyze_shape", "check_connections", "trace_flow", "probe_flow", "measure_throughput", "render_map"],
     "fluids": ["build_path", "plan_overpass", "place_design", "place_buildings", "delete_buildings", "get_building_info", "check_connections", "probe_flow", "measure_throughput", "render_map"],
     "signals_logic": ["inspect_display", "inspect_controlled_signal_receiver", "place_design", "place_buildings", "delete_buildings", "get_building_info", "check_connections", "probe_flow", "render_map"],
     "trains_space": ["get_island_catalog", "get_island_info", "get_island_tiles", "place_islands", "delete_islands", "probe_flow", "place_buildings", "check_connections"],
     "extraction_storage": ["plan_extractor_connection", "plan_machine_connection", "plan_shape_recipe", "plan_goal_recipes", "get_resources", "get_extraction_spots", "get_island_info", "get_hub_slots", "place_buildings", "delete_buildings", "get_building_info", "check_connections", "probe_flow", "measure_throughput"],
     "sandbox_sources": ["place_buildings", "delete_buildings", "get_building_info", "probe_flow"],
-    "other": ["get_building_catalog", "get_building_info", "place_buildings", "delete_buildings", "check_connections", "probe_flow"],
+    "other": ["get_building_catalog", "get_building_info", "set_acceleration", "place_buildings", "delete_buildings", "check_connections", "probe_flow"],
 }
 DEDICATED_FAMILIES = {"belts_transport", "fluids"}
 DEDICATED_TASK_TOOLS = {
